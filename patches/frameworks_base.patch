@@ -9523,10 +9523,18 @@ index 76a714c47f2efe5061d6a7290e9c34a95a95f583..b3aef1dd02f4c8c29c093a69312b2aef
              ensureLegacyCreated();
              mLegacyGlobalActions.showDialog(mKeyguardShowing, mDeviceProvisioned);
 diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2c8e84fae 100644
+index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..3d500e8930c2d7df9acd60a6ce31933f9e38bfb1 100644
 --- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
-@@ -1674,6 +1674,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -175,6 +175,7 @@ import android.media.AudioSystem;
+ import android.media.IAudioService;
+ import android.media.session.MediaSessionLegacyHelper;
+ import android.os.Binder;
++import android.os.Build;
+ import android.os.Bundle;
+ import android.os.DeviceIdleManager;
+ import android.os.FactoryTest;
+@@ -1674,6 +1675,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              case LONG_PRESS_POWER_GLOBAL_ACTIONS:
                  mPowerKeyHandled = true;
@@ -9536,7 +9544,7 @@ index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2
                  performHapticFeedback(HapticFeedbackConstants.LONG_PRESS_POWER_BUTTON,
                          "Power - Long Press - Global Actions");
                  showGlobalActions();
-@@ -1733,6 +1736,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -1733,6 +1737,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              case VERY_LONG_PRESS_POWER_GLOBAL_ACTIONS:
                  mPowerKeyHandled = true;
@@ -9546,7 +9554,7 @@ index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2
                  performHapticFeedback(HapticFeedbackConstants.LONG_PRESS_POWER_BUTTON,
                          "Power - Very Long Press - Show Global Actions");
                  showGlobalActions();
-@@ -1784,7 +1790,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -1784,7 +1791,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -9561,7 +9569,7 @@ index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2
          if (canPerformKeyAction(mAssistPressAction)) {
              if (mAssistPressAction != Action.APP_SWITCH) {
                  cancelPreloadRecentApps();
-@@ -2110,7 +2122,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2110,7 +2123,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mHandler.sendEmptyMessage(MSG_DISPATCH_SHOW_GLOBAL_ACTIONS);
      }
  
@@ -9579,7 +9587,7 @@ index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2
          if (mGlobalActions == null) {
              mGlobalActions = mGlobalActionsFactory.get();
          }
-@@ -3102,7 +3124,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3102,7 +3125,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
              switch (event.getType()) {
                  case SINGLE_KEY_GESTURE_TYPE_PRESS:
@@ -9588,7 +9596,7 @@ index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2
                      break;
                  case SINGLE_KEY_GESTURE_TYPE_LONG_PRESS:
                      assistLongPress();
-@@ -4244,7 +4266,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4244,7 +4267,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  }
                  break;
              case KeyGestureEvent.KEY_GESTURE_TYPE_GLOBAL_ACTIONS:
@@ -9597,6 +9605,28 @@ index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..05e5870281a4b616181af263118a72b2
                      performHapticFeedback(
                              HapticFeedbackConstants.LONG_PRESS_POWER_BUTTON,
                              "KEY_GESTURE_TYPE_GLOBAL_ACTIONS - Global Actions");
+@@ -5079,6 +5102,21 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         final boolean canceled = event.isCanceled();
+         final int displayId = event.getDisplayId();
+         final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
++        if ("ldy_an00".equals(Build.DEVICE) && !isInjected
++                && keyCode == KeyEvent.KEYCODE_F1 && event.getScanCode() == 59) {
++            final InputDevice device = event.getDevice();
++            // The THP driver reports a recognized double tap as F1 on this input device.
++            if (device != null && !device.isExternal()
++                    && "input_mt_wrapper".equals(device.getName())) {
++                if (!interactive && down && !canceled && event.getRepeatCount() == 0
++                        && Settings.Secure.getIntForUser(mContext.getContentResolver(),
++                                Settings.Secure.DOUBLE_TAP_TO_WAKE, 0,
++                                UserHandle.USER_CURRENT) != 0) {
++                    wakeUpFromWakeKey(event, true /* withProximityCheck */);
++                }
++                return 0;
++            }
++        }
+         final boolean longPress = (event.getFlags() & KeyEvent.FLAG_LONG_PRESS) != 0;
+ 
+         // If screen is off then we treat the case where the keyguard is open but hidden
 diff --git a/services/core/java/com/android/server/policy/keyguard/AutoReboot.java b/services/core/java/com/android/server/policy/keyguard/AutoReboot.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..7cbd711d5a594dad64106a88a4004e437e066d68
@@ -9880,6 +9910,79 @@ index 0000000000000000000000000000000000000000..45a2ca7028ecfa4edcec6d814b570198
 +        }
 +    }
 +}
+diff --git a/services/core/java/com/android/server/power/HonorTouchWake.java b/services/core/java/com/android/server/power/HonorTouchWake.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e64dc20b810488c3f09c4aa38f6ed4c86614a2b
+--- /dev/null
++++ b/services/core/java/com/android/server/power/HonorTouchWake.java
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.android.server.power;
++
++import android.util.Slog;
++
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardOpenOption;
++
++/** Controls the double-touch bit on the LDY-AN00 touchscreen. */
++final class HonorTouchWake {
++    private static final String TAG = "HonorTouchWake";
++    private static final Path GESTURE_MASK =
++            Path.of("/sys/devices/platform/honor_thp/easy_wakeup_gesture");
++
++    private HonorTouchWake() {}
++
++    static int updateMask(int mask, boolean enabled) {
++        return enabled ? mask | 1 : mask & ~1;
++    }
++
++    static void apply(boolean enabled) {
++        try {
++            // The driver shows the mask in hex and accepts decimal writes.
++            int mask = Integer.decode(Files.readString(GESTURE_MASK).trim());
++            int target = updateMask(mask, enabled);
++            if (mask != target) {
++                Files.writeString(GESTURE_MASK, Integer.toString(target), StandardOpenOption.WRITE);
++            }
++        } catch (IOException | IllegalArgumentException e) {
++            Slog.w(TAG, "Could not configure the touchscreen wake gesture", e);
++        }
++    }
++}
+diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
+index 02ad3cd66945cc6ed29c8fb6efac9a5af5de175a..2f7616fa13c6e536b0a1affb05d902fbd23a0dc5 100644
+--- a/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -766,6 +766,13 @@ public final class PowerManagerService extends SystemService
+ 
+     // True if double tap to wake is enabled
+     private boolean mDoubleTapWakeEnabled;
++    private final Runnable mApplyHonorTouchWake = () -> {
++        final boolean enabled;
++        synchronized (mLock) {
++            enabled = mDoubleTapWakeEnabled;
++        }
++        HonorTouchWake.apply(enabled);
++    };
+ 
+     // True if we in the process of performing a forceSuspend
+     private boolean mForceSuspendActive;
+@@ -1805,7 +1812,12 @@ public final class PowerManagerService extends SystemService
+                             UserHandle.USER_CURRENT) != 0;
+             if (doubleTapWakeEnabled != mDoubleTapWakeEnabled) {
+                 mDoubleTapWakeEnabled = doubleTapWakeEnabled;
+-                mNativeWrapper.nativeSetPowerMode(Mode.DOUBLE_TAP_TO_WAKE, mDoubleTapWakeEnabled);
++                if ("ldy_an00".equals(Build.DEVICE)) {
++                    mHandler.removeCallbacks(mApplyHonorTouchWake);
++                    mHandler.post(mApplyHonorTouchWake);
++                } else {
++                    mNativeWrapper.nativeSetPowerMode(Mode.DOUBLE_TAP_TO_WAKE, mDoubleTapWakeEnabled);
++                }
+             }
+         }
+ 
 diff --git a/services/proguard.flags b/services/proguard.flags
 index 36d0f05f86eed927d4c0cd17b676a6b8ac048c4c..cba49d9fda090e4d68a885750df514fc63f53ac1 100644
 --- a/services/proguard.flags
