@@ -68,6 +68,20 @@ index 0000000000000000000000000000000000000000..c835232aef70e748944907c6273d9baf
 +Exact stock DTBO SHA648b539dcfd1eec58571101ae7a33a07c40c6914f744a2b5aa4ed53526aaaf4d, all10variants same product113,type304,corners440/712..560/766,radius72; bothproduct113properties validated pervariant.
 +Original Java physicalConvert2Px26f170 uses Math.round percorner then original controllerintegeraverage ->608,1951. DTSradius72→nativecmd902132310→stockgetHighLightspotRadius26e7d8→setHighLightSpotRadius25d62c→setRadius2610e4→CanvasdrawCircle260f74. OriginalgetPxScale257bfc=current/defaultdisplayheight; radius72nativepixels atscale1. A separate58dp logo fallback is not used as sensor radius. OEMdisplay method266a74→2992d4 mode0initial,1base;2984b8MTKoverride usesro.config.default_screensize.
 +Source module/geometry assets staged in separate devicechild; normal Soong/resources/policy/finalimage checks still required. Product opt-in selection for host candidate can follow source qualification; installation/enrollment requires separate reviewed trial approval. No hardware functional PASS is claimed.
+diff --git a/core/java/android/app/AppLockInternal.java b/core/java/android/app/AppLockInternal.java
+index b3c86209b07195f9759bd0243704fc629e148379..f96cebf1c2717ad55cc3a1e6606779ffdf94ce45 100644
+--- a/core/java/android/app/AppLockInternal.java
++++ b/core/java/android/app/AppLockInternal.java
+@@ -84,6 +84,9 @@ public interface AppLockInternal {
+      */
+     void setAppLockEnabledPackageSuccessfullyAuthenticated(@NonNull String packageName, int userId);
+ 
++    /** Runs after pending package lock state notifications have been delivered to listeners. */
++    void runAfterPackageLockedStateNotifications(@NonNull Runnable action);
++
+     /**
+      * Registers a {@link PackageLockedStateListener} for changes in the current App Lock locked
+      * state of packages.
 diff --git a/core/java/android/hardware/face/FaceSensorConfigurations.java b/core/java/android/hardware/face/FaceSensorConfigurations.java
 index 4d3e467357612383a1f9541795c30c2c51e7c197..b6d7d52a76334331a06455d8d0e084813a655f99 100644
 --- a/core/java/android/hardware/face/FaceSensorConfigurations.java
@@ -3130,6 +3144,75 @@ index c94e6998867525f7b4d910f46cfbf1fe9fa3e0d3..786411bd4fa25f445af2a1698c5a8756
      /**
       * Notify the SurfaceFlinger to capture transaction traces when shutdown.
       * @hide
+diff --git a/core/java/com/android/internal/app/LockedAppActivity.java b/core/java/com/android/internal/app/LockedAppActivity.java
+index b1be256acb7f63f72820a2994848a8ce2c929152..a4fc61f0cbf8a44c336af3988fa66e63971c33d9 100644
+--- a/core/java/com/android/internal/app/LockedAppActivity.java
++++ b/core/java/com/android/internal/app/LockedAppActivity.java
+@@ -134,9 +134,17 @@ public final class LockedAppActivity extends Activity {
+                         finish();
+                         return;
+                     }
++                    mAwaitingLaunch = isInterceptMode();
+                     mAppLockInternal.setAppLockEnabledPackageSuccessfullyAuthenticated(
+                             mPackageName, mUserId);
+-                    completeUnlockAndFinish();
++                    if (mAwaitingLaunch) {
++                        // Window Manager must observe the unlock before we replay the intent.
++                        mAppLockInternal.runAfterPackageLockedStateNotifications(
++                                () -> getMainExecutor().execute(
++                                        LockedAppActivity.this::completeUnlockAndFinish));
++                    } else {
++                        completeUnlockAndFinish();
++                    }
+                 }
+ 
+                 @Override
+@@ -162,6 +170,7 @@ public final class LockedAppActivity extends Activity {
+     private AppLockLockedStateListener mPackageLockedStateListener;
+ 
+     private boolean mIsPackageUnlocked;
++    private boolean mAwaitingLaunch;
+     private boolean mIsBiometricPromptShowing;
+     /**
+      * Tracks whether a request to show the biometric prompt is waiting for window focus. This flag
+@@ -463,6 +472,10 @@ public final class LockedAppActivity extends Activity {
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
+ 
++        if (mAwaitingLaunch) {
++            return;
++        }
++
+         // In uninstall mode, always require user confirmation. Otherwise, finish if the package is
+         // no longer locked upon focus change. The BiometricPrompt should only be shown if the
+         // package is locked and the activity has window focus.
+@@ -667,10 +680,12 @@ public final class LockedAppActivity extends Activity {
+                 if (DEBUG) {
+                     Slog.d(TAG, "onPackageLockedStateChanged: package was unlocked, so finishing");
+                 }
+-                if (mActivity.mCancellationSignal != null) {
+-                    mActivity.mCancellationSignal.cancel();
+-                }
+-                mActivity.completeUnlockAndFinish();
++                mActivity.getMainExecutor().execute(() -> {
++                    if (mActivity.mCancellationSignal != null) {
++                        mActivity.mCancellationSignal.cancel();
++                    }
++                    mActivity.completeUnlockAndFinish();
++                });
+             }
+         }
+     }
+@@ -681,6 +696,9 @@ public final class LockedAppActivity extends Activity {
+      * (e.g., from both authentication success and a locked state listener).
+      */
+     private void completeUnlockAndFinish() {
++        if (isFinishing() || isDestroyed()) {
++            return;
++        }
+         if (isInterceptMode()) {
+             // compareAndSet atomically checks if the value is currently 'false' (expected) and, if
+             // so, updates it to 'true' (update). It returns 'true' if the update was successful,
 diff --git a/core/jni/android_media_AudioSystem.cpp b/core/jni/android_media_AudioSystem.cpp
 index 6401b3e4e3c6c5ad2f1212e4209572689f5afe23..9c3db5698fe34f22cdb52732c23efedec47b8db9 100644
 --- a/core/jni/android_media_AudioSystem.cpp
@@ -3294,6 +3377,98 @@ index f20a2b6a0e74fe8155c33d73ff446a4c47273f80..8c39e8a336f07b45d7665e836f1e9b66
    <java-symbol type="bool" name="config_disable_video_capability_when_wfc_off" />
 +  <java-symbol type="bool" name="config_useHonorLdyAn00FingerprintBridge" />
    </resources>
+diff --git a/core/tests/coretests/src/com/android/internal/app/LockedAppActivityTest.java b/core/tests/coretests/src/com/android/internal/app/LockedAppActivityTest.java
+index a985f69e3dd08f8c189a4b97fd5d57176a529d31..0b6897b890703ae11d3c557b41c59bfa00b853f7 100644
+--- a/core/tests/coretests/src/com/android/internal/app/LockedAppActivityTest.java
++++ b/core/tests/coretests/src/com/android/internal/app/LockedAppActivityTest.java
+@@ -69,6 +69,7 @@ import androidx.annotation.NonNull;
+ import androidx.lifecycle.Lifecycle;
+ import androidx.test.core.app.ActivityScenario;
+ import androidx.test.core.app.ApplicationProvider;
++import androidx.test.platform.app.InstrumentationRegistry;
+ 
+ import com.android.internal.R;
+ import com.android.server.LocalServices;
+@@ -467,7 +468,7 @@ public class LockedAppActivityTest {
+ 
+     @EnableFlags({Flags.FLAG_APP_LOCK_APIS, Flags.FLAG_APP_LOCK_CORE})
+     @Test
+-    public void authSucceeded_inInterceptMode_unlocksPackageSendsTargetIntentAndFinishes() {
++    public void authSucceeded_inInterceptMode_waitsForUnlockBeforeSendingTargetIntent() {
+         Intent intent = createTestLockedAppActivityIntent(ActivityMode.INTERCEPT);
+ 
+         try (ActivityScenario<LockedAppActivity> scenario = ActivityScenario.launch(intent)) {
+@@ -477,8 +478,21 @@ public class LockedAppActivityTest {
+ 
+             verify(mAppLockInternal).setAppLockEnabledPackageSuccessfullyAuthenticated(
+                     TEST_PACKAGE_NAME, TEST_USER_ID);
+-            assertThat(mTestInjector.wasTargetIntentSent()).isTrue();
+-            scenario.onActivity(activity -> assertThat(activity.isFinishing()).isTrue());
++            final ArgumentCaptor<Runnable> afterUnlock = ArgumentCaptor.forClass(Runnable.class);
++            verify(mAppLockInternal).runAfterPackageLockedStateNotifications(afterUnlock.capture());
++            assertThat(mTestInjector.wasTargetIntentSent()).isFalse();
++
++            when(mAppLockInternal.isPackageLocked(TEST_PACKAGE_NAME, TEST_USER_ID)).thenReturn(
++                    false);
++            scenario.onActivity(activity -> {
++                activity.onWindowFocusChanged(true);
++                assertThat(activity.isFinishing()).isFalse();
++            });
++            assertThat(mTestInjector.wasTargetIntentSent()).isFalse();
++
++            afterUnlock.getValue().run();
++            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
++            assertThat(mTestInjector.getTargetIntentSentCount()).isEqualTo(1);
+         }
+     }
+ 
+@@ -529,16 +543,19 @@ public class LockedAppActivityTest {
+             captureAuthenticationCallback().onAuthenticationSucceeded(
+                     mock(BiometricPrompt.AuthenticationResult.class));
+ 
+-            // Manually trigger the package locked state listener to simulate a race condition
+-            // or another event that calls completeUnlockAndFinish().
++            final ArgumentCaptor<Runnable> afterUnlock = ArgumentCaptor.forClass(Runnable.class);
++            verify(mAppLockInternal).runAfterPackageLockedStateNotifications(afterUnlock.capture());
++
++            // Both the lock-state listener and the completion callback can attempt the replay.
+             verify(mAppLockInternal).registerPackageLockedStateListener(
+                     mPackageLockedListenerCaptor.capture());
+             AppLockInternal.PackageLockedStateListener listener =
+                     mPackageLockedListenerCaptor.getValue();
+             listener.onPackageLockedStateChanged(TEST_PACKAGE_NAME, TEST_USER_ID, false);
++            afterUnlock.getValue().run();
++            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+ 
+             assertThat(mTestInjector.getTargetIntentSentCount()).isEqualTo(1);
+-            scenario.onActivity(activity -> assertThat(activity.isFinishing()).isTrue());
+         }
+     }
+ 
+@@ -831,11 +848,11 @@ public class LockedAppActivityTest {
+             AppLockInternal.PackageLockedStateListener listener =
+                     mPackageLockedListenerCaptor.getValue();
+             listener.onPackageLockedStateChanged(TEST_PACKAGE_NAME, TEST_USER_ID, false);
++            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+ 
+             verify(mAppLockInternal, never()).setAppLockEnabledPackageSuccessfullyAuthenticated(
+                     TEST_PACKAGE_NAME, TEST_USER_ID);
+             assertThat(mTestInjector.wasTargetIntentSent()).isTrue();
+-            scenario.onActivity(activity -> assertThat(activity.isFinishing()).isTrue());
+         }
+     }
+ 
+@@ -852,9 +869,9 @@ public class LockedAppActivityTest {
+             AppLockInternal.PackageLockedStateListener listener =
+                     mPackageLockedListenerCaptor.getValue();
+             listener.onPackageLockedStateChanged(TEST_PACKAGE_NAME, TEST_USER_ID, false);
++            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+ 
+             verifyPackageNotUnlockedAndDoesNotSendTargetIntent();
+-            scenario.onActivity(activity -> assertThat(activity.isFinishing()).isTrue());
+         }
+     }
+ 
 diff --git a/core/tests/face-operation-owner/HonorFaceStrongResetHostTest.java b/core/tests/face-operation-owner/HonorFaceStrongResetHostTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..477313c172f5f4c0c26dad650a64ed81340c0e22
@@ -6849,6 +7024,22 @@ index bf55081cf5eb3f52aa29c8167846afc890d76bbd..a5497c6e42d3d6e29aa18f658bd1ea9c
                      qsTileViewModel,
                      testDispatcher,
                  )
+diff --git a/services/core/java/com/android/server/am/AppLockLocalService.java b/services/core/java/com/android/server/am/AppLockLocalService.java
+index bbd6b930645f350dda88a0b901eabc41228b2b99..bbf2c37c2ba9ce2c1721ab1dd2f5ac04ff0e8ea3 100644
+--- a/services/core/java/com/android/server/am/AppLockLocalService.java
++++ b/services/core/java/com/android/server/am/AppLockLocalService.java
+@@ -774,6 +774,11 @@ public final class AppLockLocalService implements AppLockInternal,
+         }
+     }
+ 
++    @Override
++    public void runAfterPackageLockedStateNotifications(@NonNull Runnable action) {
++        mInjector.getHandler().post(action);
++    }
++
+     @VisibleForTesting
+     long getLastSuccessfulAuthTimeForLockedPackage(String packageName, int userId) {
+         synchronized (mLock) {
 diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
 index 7f9555c7713cf23cfe9bf21a1ed0d0985b9bde2b..0b808c324953113245da076812d5a5be606c710b 100644
 --- a/services/core/java/com/android/server/audio/AudioService.java
