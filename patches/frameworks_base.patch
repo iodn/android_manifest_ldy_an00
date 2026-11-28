@@ -2296,10 +2296,10 @@ index 2c6371c5d2245541f08274003c8380b39fd7f2d0..81a2183df6b47588bfdeae33b75d22d2
              Slog.i(TAG, "getIFingerprint fqName is mapped: " + fqName + "->" + fqNameMapped);
 diff --git a/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java b/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e9478765c69
+index 0000000000000000000000000000000000000000..c0aa0045a1e6c5fb3ea57dc7d4a3b3a17ca195ef
 --- /dev/null
 +++ b/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,543 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -2308,6 +2308,7 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +
 +import android.hardware.biometrics.common.ICancellationSignal;
 +import android.hardware.biometrics.common.OperationContext;
++import android.hardware.biometrics.common.OperationReason;
 +import android.hardware.biometrics.fingerprint.IFingerprint;
 +import android.hardware.biometrics.fingerprint.ISession;
 +import android.hardware.biometrics.fingerprint.ISessionCallback;
@@ -2329,9 +2330,15 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +import android.view.WindowManagerGlobal;
 +import android.util.Slog;
 +
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardOpenOption;
++
 +/** Private in-process adapter; never registered as a Binder service. */
 +final class HonorLdyAn00FingerprintAdapter extends IFingerprint.Default {
 +    private static final String TAG = "LdyAn00Fingerprint";
++    private static final Path UDFPS_WAKE = Path.of("/sys/touchscreen/udfp_enable");
 +    private static final String OEM = "vendor.honor.hardware.biometrics.fingerprint.";
 +    private static final String OEM_HASH = "bcc6aa757d306fb5c2976363c4b4ed3fa1c470d8";
 +    // The local adapter implements standard V3, not the OEM V2 interface metadata.
@@ -2486,10 +2493,10 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +        @Override public void revokeChallenge(long challenge) throws RemoteException {
 +            mRemote.run(2, p -> { p.writeLong(challenge); });
 +        }
-+        private ICancellationSignal start(int code, Writer writer, boolean enrollment)
-+                throws RemoteException {
++        private ICancellationSignal start(int code, Writer writer, boolean enrollment,
++                boolean screenOffWake) throws RemoteException {
 +            requireNativeDisplay();
-+            LdyAn00FingerprintTouchMode.Token token = mCallbacks.begin(enrollment);
++            LdyAn00FingerprintTouchMode.Token token = mCallbacks.begin(enrollment, screenOffWake);
 +            try {
 +                if (!mCallbacks.mayDispatch(token)) {
 +                    throw new RemoteException("Fingerprint session closed before dispatch");
@@ -2518,10 +2525,10 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +            }
 +        }
 +        @Override public ICancellationSignal enroll(HardwareAuthToken hat) throws RemoteException {
-+            return start(3, p -> p.writeTypedObject(hat, 0), true);
++            return start(3, p -> p.writeTypedObject(hat, 0), true, false);
 +        }
 +        @Override public ICancellationSignal authenticate(long operationId) throws RemoteException {
-+            return start(4, p -> p.writeLong(operationId), false);
++            return start(4, p -> p.writeLong(operationId), false, false);
 +        }
 +        @Override public ICancellationSignal detectInteraction() throws RemoteException {
 +            requireNativeDisplay();
@@ -2582,14 +2589,14 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +            return start(15, p -> {
 +                p.writeLong(operationId);
 +                p.writeTypedObject(context, 0);
-+            }, false);
++            }, false, context != null && context.reason == OperationReason.KEYGUARD);
 +        }
 +        @Override public ICancellationSignal enrollWithContext(HardwareAuthToken hat,
 +                OperationContext context) throws RemoteException {
 +            return start(16, p -> {
 +                p.writeTypedObject(hat, 0);
 +                p.writeTypedObject(context, 0);
-+            }, true);
++            }, true, false);
 +        }
 +        @Override public ICancellationSignal detectInteractionWithContext(OperationContext context) throws RemoteException {
 +            requireNativeDisplay();
@@ -2641,7 +2648,8 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +            binder.linkToDeath(mDeath, 0);
 +        }
 +
-+        LdyAn00FingerprintTouchMode.Token begin(boolean enrollment) throws RemoteException {
++        LdyAn00FingerprintTouchMode.Token begin(boolean enrollment, boolean screenOffWake)
++                throws RemoteException {
 +            String descriptor = "vendor.honor.hardware.tp.ITouchscreen";
 +            IBinder binder = Binder.allowBlocking(
 +                    ServiceManager.checkService(descriptor + "/default"));
@@ -2654,7 +2662,12 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +                    throw new RemoteException("Fingerprint session is closed or not quiescent");
 +                }
 +                token = LdyAn00FingerprintTouchMode.reserve(
-+                        enabled -> setTouchMode(touch, enabled));
++                        enabled -> {
++                            if (screenOffWake && !enabled) setScreenOffWake(false);
++                            boolean applied = setTouchMode(touch, enabled);
++                            if (screenOffWake && enabled && applied) setScreenOffWake(true);
++                            return applied;
++                        });
 +                if (token == null) throw new RemoteException("Fingerprint TP cleanup/operation pending");
 +                mOperation = token;
 +            }
@@ -2678,6 +2691,15 @@ index 0000000000000000000000000000000000000000..af1b03f7ff7205bcc2002414fa205e94
 +                }
 +            }
 +            return token; // Authentication deliberately has no enrollment deadline.
++        }
++
++        private static void setScreenOffWake(boolean enabled) {
++            try {
++                Files.writeString(UDFPS_WAKE, enabled ? "1" : "0", StandardOpenOption.WRITE);
++            } catch (IOException e) {
++                // Keep normal fingerprint authentication available if wake support fails.
++                Slog.w(TAG, "Could not set screen-off fingerprint wake to " + enabled, e);
++            }
 +        }
 +
 +        private boolean setTouchMode(Rpc touch, boolean enabled) {
