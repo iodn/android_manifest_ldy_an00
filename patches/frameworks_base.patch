@@ -6578,6 +6578,144 @@ index fbed45d0b35c827a2d56ecabde5bece12559ac38..c338b0d68ffd93bd907b0b59ef7ce50b
 +    @EnforcePermission("MODIFY_AUDIO_ROUTING")
 +    boolean isAudioEffectAutoAttachSuppressed();
  }
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt b/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt
+index fa73ce5783c5bffbe6fb8d2ee0a55f94be20a577..6e04542dc616b70a142b85097f5363da75662427 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeHeader.kt
+@@ -221,6 +221,7 @@ fun ContentScope.CollapsedShadeHeader(
+                 VariableDayDate(
+                     longerDateText = viewModel.longerDateText,
+                     shorterDateText = viewModel.shorterDateText,
++                    compactDateText = viewModel.compactDateText,
+                     textColor = textColor,
+                     modifier = Modifier.element(ShadeHeader.Elements.CollapsedContentStart),
+                 )
+@@ -341,6 +342,7 @@ fun ContentScope.ExpandedShadeHeader(
+                 VariableDayDate(
+                     longerDateText = viewModel.longerDateText,
+                     shorterDateText = viewModel.shorterDateText,
++                    compactDateText = viewModel.compactDateText,
+                     textColor = textColor,
+                     modifier = Modifier.sysuiResTag("expanded_shade_header_day_date"),
+                 )
+@@ -414,6 +416,7 @@ fun ContentScope.OverlayShadeHeader(
+                     VariableDayDate(
+                         longerDateText = viewModel.longerDateText,
+                         shorterDateText = viewModel.shorterDateText,
++                        compactDateText = viewModel.compactDateText,
+                         textColor = notificationsHighlight.foregroundColor,
+                     )
+                 }
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt b/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt
+index 45091f609ea63e133fad9a93e80aa5da8761d11d..c5bf69ff75d6b00d41b014c633a50e8e2d248762 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/VariableDayDate.kt
+@@ -10,6 +10,7 @@ import androidx.compose.ui.layout.FirstBaseline
+ import androidx.compose.ui.layout.LastBaseline
+ import androidx.compose.ui.layout.Layout
+ import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Constraints
+ 
+ @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@@ -20,6 +21,7 @@ fun VariableDayDate(
+     textColor: Color,
+     modifier: Modifier = Modifier,
+     textStyle: TextStyle = MaterialTheme.typography.bodyMediumEmphasized,
++    compactDateText: String? = null,
+ ) {
+     Layout(
+         content = {
+@@ -37,11 +39,19 @@ fun VariableDayDate(
+                 softWrap = false,
+                 maxLines = 1,
+             )
++            if (compactDateText != null) {
++                Text(
++                    text = compactDateText,
++                    style = textStyle,
++                    color = textColor,
++                    softWrap = false,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis,
++                )
++            }
+         },
+         modifier = modifier,
+     ) { measurables, constraints ->
+-        check(measurables.size == 2)
+-
+         // 1. Measure completely unconstrained to determine the natural desired size of the text.
+         val unconstrained = Constraints()
+ 
+@@ -51,17 +61,19 @@ fun VariableDayDate(
+         // have been measured to avoid crashes or layout bugs (see b/463395847).
+         val longer = measurables[0].measure(unconstrained)
+         val shorter = measurables[1].measure(unconstrained)
++        val compact =
++            measurables.getOrNull(2)?.measure(Constraints(maxWidth = constraints.maxWidth))
+ 
+         // 2. Decide which placeable to use.
+         val selectedPlaceable =
+             when {
+                 longer.width <= constraints.maxWidth -> longer
+                 shorter.width <= constraints.maxWidth -> shorter
+-                else -> null
++                else -> compact
+             }
+ 
+         if (selectedPlaceable == null) {
+-            // Neither fits, render nothing.
++            // Callers outside the shade can omit the compact fallback.
+             layout(0, 0) {}
+         } else {
+             // Coerce the layout size to strictly respect the parent's constraints.
+diff --git a/packages/SystemUI/res/layout/combined_qs_header.xml b/packages/SystemUI/res/layout/combined_qs_header.xml
+index cd3787e59ac1fd1945fdd36ee51701d39cfaac60..6fe3a9063ff7a9b778d95a1a7c35dd54391df7b0 100644
+--- a/packages/SystemUI/res/layout/combined_qs_header.xml
++++ b/packages/SystemUI/res/layout/combined_qs_header.xml
+@@ -99,6 +99,7 @@ frame when animating QS <-> QQS transition
+         android:layout_gravity="start|center_vertical"
+         android:gravity="center_vertical"
+         android:singleLine="true"
++        android:ellipsize="end"
+         android:textDirection="locale"
+         android:textAppearance="@style/TextAppearance.QS.Status"
+         app:longDatePattern="@string/abbrev_wday_month_day_no_year_alarm"
+diff --git a/packages/SystemUI/res/values/config.xml b/packages/SystemUI/res/values/config.xml
+index 140bb805af522ea0a29cbc1ff4e754227d67f5fc..5a56ac1f4346cfeb70d51295255e1e70091f9d41 100644
+--- a/packages/SystemUI/res/values/config.xml
++++ b/packages/SystemUI/res/values/config.xml
+@@ -1255,4 +1255,6 @@
+     Indicates whether to use the Alerts channel for storage notifications.
+     -->
+     <bool name="config_storageNotificationsUseAlertsChannel">false</bool>
++    <!-- Whether two cellular signals can be combined into one stacked status icon. -->
++    <bool name="config_stackDualSimStatusBarIcons">true</bool>
+ </resources>
+diff --git a/packages/SystemUI/src/com/android/systemui/clock/domain/interactor/ClockInteractor.kt b/packages/SystemUI/src/com/android/systemui/clock/domain/interactor/ClockInteractor.kt
+index 83406370845499bd69b79b0101c11db2ba5af4e4..fb85191646643275db9e3b080f67ab88feef06a1 100644
+--- a/packages/SystemUI/src/com/android/systemui/clock/domain/interactor/ClockInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/clock/domain/interactor/ClockInteractor.kt
+@@ -32,6 +32,7 @@ import com.android.systemui.dagger.qualifiers.Application
+ import com.android.systemui.dagger.qualifiers.Background
+ import com.android.systemui.plugins.ActivityStarter
+ import com.android.systemui.res.R
++import com.android.systemui.statusbar.policy.COMPACT_DATE_PATTERN
+ import com.android.systemui.shade.ShadeDisplayAware
+ import com.android.systemui.tuner.TunerService
+ import com.android.systemui.util.kotlin.emitOnStart
+@@ -154,6 +155,10 @@ constructor(
+     val shorterDateFormat: Flow<DateFormat> =
+         onTimeFormatChange.mapLatest { getFormatFromPattern(shorterPattern) }
+ 
++    @OptIn(ExperimentalCoroutinesApi::class)
++    val compactDateFormat: Flow<DateFormat> =
++        onTimeFormatChange.mapLatest { getFormatFromPattern(COMPACT_DATE_PATTERN) }
++
+     /** Launch the clock activity. */
+     fun launchClockActivity() {
+         val nextAlarmIntent = repository.nextAlarmIntent
 diff --git a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
 index 8ef6345cf946104087a2b5f74a1141748884a0ca..ce07179b88866de05338b716a38f5f7d4215798c 100644
 --- a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
@@ -6891,6 +7029,117 @@ index 2d6381288bf7e2ab5106036eb2de36e5f80f764b..dd7252f3755cb4127622a2ca483fcba7
          String dateTime = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss").format(captureTime);
          String subSec = DateTimeFormatter.ofPattern("SSS").format(captureTime);
          String timeZone = DateTimeFormatter.ofPattern("xxx").format(captureTime);
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeHeaderViewModel.kt b/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeHeaderViewModel.kt
+index 2c2b35675d320c241db874410046951e800c7101..2a841f6f1ee0b7c54137b329d59f439c1234cd41 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeHeaderViewModel.kt
++++ b/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeHeaderViewModel.kt
+@@ -152,6 +152,12 @@ constructor(
+             }
+             .hydratedStateOf(initialValue = "")
+ 
++    val compactDateText: String by
++        combine(clockInteractor.compactDateFormat, clockInteractor.currentTime) { format, time ->
++                format.format(time)
++            }
++            .hydratedStateOf(initialValue = "")
++
+     val shorterDateText: String by
+         combine(clockInteractor.shorterDateFormat, clockInteractor.currentTime) { format, time ->
+                 format.format(time)
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractor.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractor.kt
+index 97c5622216262bd0e23d880c57a6bf971d2255bc..b6f1ebd25e5e8a78b1f71d374d8964d9ca63c52b 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractor.kt
+@@ -27,6 +27,7 @@ import com.android.systemui.dagger.qualifiers.Background
+ import com.android.systemui.flags.FeatureFlagsClassic
+ import com.android.systemui.flags.Flags.FILTER_PROVISIONING_NETWORK_SUBSCRIPTIONS
+ import com.android.systemui.log.table.TableLogBuffer
++import com.android.systemui.res.R
+ import com.android.systemui.log.table.logDiffsForTable
+ import com.android.systemui.statusbar.core.NewStatusBarIcons
+ import com.android.systemui.statusbar.pipeline.dagger.MobileSummaryLog
+@@ -324,7 +325,10 @@ constructor(
+             .stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
+ 
+     override val isStackable =
+-        if (NewStatusBarIcons.isEnabled) {
++        if (
++            NewStatusBarIcons.isEnabled &&
++                context.resources.getBoolean(R.bool.config_stackDualSimStatusBarIcons)
++        ) {
+             icons.flatMapLatest { icons ->
+                 if (icons.isEmpty()) {
+                     flowOf(false)
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractorKairos.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractorKairos.kt
+index 97617acb2849dd50095f27c6eb45463fdf43e852..d8eef8523c7b135c9349c01acb8b6faeaa0ca9e6 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractorKairos.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconsInteractorKairos.kt
+@@ -40,6 +40,7 @@ import com.android.systemui.kairos.mapValues
+ import com.android.systemui.kairos.stateOf
+ import com.android.systemui.kairos.util.nameTag
+ import com.android.systemui.log.table.TableLogBuffer
++import com.android.systemui.res.R
+ import com.android.systemui.log.table.logDiffsForTable
+ import com.android.systemui.statusbar.core.NewStatusBarIcons
+ import com.android.systemui.statusbar.pipeline.dagger.MobileSummaryLog
+@@ -297,7 +298,10 @@ constructor(
+     }
+ 
+     override val isStackable: State<Boolean> =
+-        if (NewStatusBarIcons.isEnabled) {
++        if (
++            NewStatusBarIcons.isEnabled &&
++                context.resources.getBoolean(R.bool.config_stackDualSimStatusBarIcons)
++        ) {
+             icons.flatMap { iconsBySubId: Map<Int, MobileIconInteractorKairos> ->
+                 iconsBySubId.values
+                     .map { it.signalLevelIcon }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateView.kt b/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateView.kt
+index 2f171bbc0bfc04188cd689b3369efd7e346eaf25..21a38ec773ca31e0b8aae70765a7ecf41d5d483f 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateView.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateView.kt
+@@ -23,9 +23,7 @@ import android.widget.TextView
+ import com.android.systemui.res.R
+ 
+ /**
+- * View for showing a date that can toggle between two different formats depending on size.
+- *
+- * If no pattern can fit, it will display empty.
++ * View for showing a date that adapts its format to the available width.
+  *
+  * @see R.styleable.VariableDateView_longDatePattern
+  * @see R.styleable.VariableDateView_shortDatePattern
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt b/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt
+index 9f8759c58d8a653187c075cee291129327a6ea8c..3368a09cf05f949d257a89c8ab63956d9212f69f 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/policy/VariableDateViewController.kt
+@@ -81,6 +81,8 @@ private val EMPTY_FORMAT: DateFormat =
+         override fun parse(text: String, cal: Calendar, pos: ParsePosition) {}
+     }
+ 
++internal const val COMPACT_DATE_PATTERN = "Md"
++
+ private const val DEBUG = false
+ private const val TAG = "VariableDateViewController"
+ 
+@@ -228,7 +230,7 @@ class VariableDateViewController(
+         if (
+             mView.freezeSwitching ||
+                 availableWidth > lastWidth && datePattern == longerPattern ||
+-                availableWidth < lastWidth && datePattern == ""
++                availableWidth < lastWidth && datePattern == COMPACT_DATE_PATTERN
+         ) {
+             // Nothing to do
+             return
+@@ -249,7 +251,7 @@ class VariableDateViewController(
+             return
+         }
+ 
+-        changePattern("")
++        changePattern(COMPACT_DATE_PATTERN)
+     }
+ 
+     private fun changePattern(newPattern: String) {
 diff --git a/packages/SystemUI/tests/src/com/android/systemui/screenshot/ImageExporterTest.java b/packages/SystemUI/tests/src/com/android/systemui/screenshot/ImageExporterTest.java
 index c75e625c4b79b93dd426f9618eae8c2a3f7606e0..02f928a2702c816f124f576d6b39cc3682ced862 100644
 --- a/packages/SystemUI/tests/src/com/android/systemui/screenshot/ImageExporterTest.java
@@ -7012,6 +7261,26 @@ index c75e625c4b79b93dd426f9618eae8c2a3f7606e0..02f928a2702c816f124f576d6b39cc36
                          exifInterface.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL));
              }
          } finally {
+diff --git a/packages/SystemUI/tests/src/com/android/systemui/statusbar/policy/VariableDateViewControllerTest.kt b/packages/SystemUI/tests/src/com/android/systemui/statusbar/policy/VariableDateViewControllerTest.kt
+index 63de0685ea962f4b78cdaee7ed58fec474770f82..c97912ab0f7b900ee851441e511bcab6cf93c2b1 100644
+--- a/packages/SystemUI/tests/src/com/android/systemui/statusbar/policy/VariableDateViewControllerTest.kt
++++ b/packages/SystemUI/tests/src/com/android/systemui/statusbar/policy/VariableDateViewControllerTest.kt
+@@ -141,11 +141,13 @@ class VariableDateViewControllerTest : SysuiTestCase() {
+     }
+ 
+     @Test
+-    fun testSmallSpaceUseEmpty() {
++    fun testSmallSpaceUsesCompactDate() {
+         onMeasureListenerCaptor.value.onMeasureAction(1, View.MeasureSpec.EXACTLY)
+         testableLooper.processAllMessages()
+ 
+-        assertThat(lastText).isEmpty()
++        assertThat(lastText).isEqualTo(
++            getTextForFormat(Date(TIME_STAMP), getFormatFromPattern(COMPACT_DATE_PATTERN))
++        )
+     }
+ 
+     @Test
 diff --git a/packages/SystemUI/tests/utils/src/com/android/systemui/qs/tiles/base/ui/viewmodel/QSTileViewModelAdapterKosmos.kt b/packages/SystemUI/tests/utils/src/com/android/systemui/qs/tiles/base/ui/viewmodel/QSTileViewModelAdapterKosmos.kt
 index bf55081cf5eb3f52aa29c8167846afc890d76bbd..a5497c6e42d3d6e29aa18f658bd1ea9c23860b35 100644
 --- a/packages/SystemUI/tests/utils/src/com/android/systemui/qs/tiles/base/ui/viewmodel/QSTileViewModelAdapterKosmos.kt
