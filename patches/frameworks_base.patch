@@ -6717,7 +6717,7 @@ index 83406370845499bd69b79b0101c11db2ba5af4e4..fb85191646643275db9e3b080f67ab88
      fun launchClockActivity() {
          val nextAlarmIntent = repository.nextAlarmIntent
 diff --git a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
-index 8ef6345cf946104087a2b5f74a1141748884a0ca..ce07179b88866de05338b716a38f5f7d4215798c 100644
+index 47fba255346749aa8d29239a52faf824ac779a61..4ff10632c411b7861758b735603a1cd4d96c32c6 100644
 --- a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
 +++ b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
 @@ -674,6 +674,13 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
@@ -7310,10 +7310,10 @@ index bbd6b930645f350dda88a0b901eabc41228b2b99..bbf2c37c2ba9ce2c1721ab1dd2f5ac04
      long getLastSuccessfulAuthTimeForLockedPackage(String packageName, int userId) {
          synchronized (mLock) {
 diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
-index 7f9555c7713cf23cfe9bf21a1ed0d0985b9bde2b..0b808c324953113245da076812d5a5be606c710b 100644
+index 6a5b5c12d5dbf19d48ea49fc81ebd64d54df9599..9abbb9442ce758614f52bdecd7cba9059f354a0b 100644
 --- a/services/core/java/com/android/server/audio/AudioService.java
 +++ b/services/core/java/com/android/server/audio/AudioService.java
-@@ -16069,6 +16069,18 @@ public class AudioService extends IAudioService.Stub
+@@ -16071,6 +16071,18 @@ public class AudioService extends IAudioService.Stub
          mRecordMonitor.unregisterRecordingCallback(rcdb);
      }
  
