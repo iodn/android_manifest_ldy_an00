@@ -374,7 +374,7 @@ index 0d068406a516f091ed34602747489315360ddfe3..d98957ccd8f8660c7797009ec6a754fd
          }
  
 diff --git a/src/java/com/android/internal/telephony/PhoneConfigurationManager.java b/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
-index 975b759442b45fa385c399bb600e85d46c358951..acbed01252ae437043d70ba3b50217ec1b9406fe 100644
+index 975b759442b45fa385c399bb600e85d46c358951..6bbef8aa7efd9a0207003ae0c8e4686e84a6eabe 100644
 --- a/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
 +++ b/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
 @@ -102,6 +102,7 @@ public class PhoneConfigurationManager {
@@ -396,19 +396,64 @@ index 975b759442b45fa385c399bb600e85d46c358951..acbed01252ae437043d70ba3b50217ec
          } else if (bkwdsCompatDsda) {
              // For older devices that only declare that they support DSDA via modem config,
              // set DSDA as capable now statically.
-@@ -374,7 +375,10 @@ public class PhoneConfigurationManager {
+@@ -374,40 +375,29 @@ public class PhoneConfigurationManager {
                      break;
                  case EVENT_SIMULTANEOUS_CALLING_SUPPORT_CHANGED:
                  case EVENT_GET_SIMULTANEOUS_CALLING_SUPPORT_DONE:
 -                    log("Received EVENT_SLOTS_SUPPORTING_SIMULTANEOUS_CALL_CHANGED/DONE");
+-                    if (getPhoneCount() < 2) {
+-                        if (!mSlotsSupportingSimultaneousCellularCalls.isEmpty()) {
+-                            mSlotsSupportingSimultaneousCellularCalls.clear();
+-                        }
+-                        break;
+-                    }
 +                    // A modem indication supersedes any outstanding snapshot of the old pair.
 +                    if (msg.what == EVENT_GET_SIMULTANEOUS_CALLING_SUPPORT_DONE
 +                            && msg.arg1 != mSimultaneousCallingRequestId) break;
 +                    mSimultaneousCallingRequestId++;
-                     if (getPhoneCount() < 2) {
-                         if (!mSlotsSupportingSimultaneousCellularCalls.isEmpty()) {
++                    mSlotsSupportingSimultaneousCellularCalls.clear();
++                    int phoneCount = getPhoneCount();
+                     ar = (AsyncResult) msg.obj;
+-                    if (ar != null && ar.exception == null) {
+-                        List<Integer> returnedArrayList = (List<Integer>) ar.result;
+-                        if (!mSlotsSupportingSimultaneousCellularCalls.isEmpty()) {
+-                            mSlotsSupportingSimultaneousCellularCalls.clear();
+-                        }
+-                        int maxValidPhoneSlot = getPhoneCount() - 1;
+-                        for (int i : returnedArrayList) {
+-                            if (i < 0 || i > maxValidPhoneSlot) {
+-                                loge("Invalid slot supporting DSDA =" + i + ". Disabling DSDA.");
++                    if (phoneCount > 1 && ar != null && ar.exception == null
++                            && ar.result instanceof List<?> slots) {
++                        for (Object value : slots) {
++                            if (!(value instanceof Integer slot) || slot < 0 || slot >= phoneCount
++                                    || slot >= mPhones.length || mPhones[slot] == null
++                                    || !mSlotsSupportingSimultaneousCellularCalls.add(slot)) {
++                                loge("Invalid simultaneous calling slot list");
+                                 mSlotsSupportingSimultaneousCellularCalls.clear();
+                                 break;
+                             }
+-                            mSlotsSupportingSimultaneousCellularCalls.add(i);
+                         }
+-                        // Ensure the number of slots supporting cellular DSDA is valid:
+-                        if (mSlotsSupportingSimultaneousCellularCalls.size() > getPhoneCount() ||
+-                                mSlotsSupportingSimultaneousCellularCalls.size() < 2) {
+-                            loge("Invalid size of DSDA slots. Disabling cellular DSDA. Size of "
+-                                    + "mSlotsSupportingSimultaneousCellularCalls=" +
+-                                    mSlotsSupportingSimultaneousCellularCalls.size());
++                        if (mSlotsSupportingSimultaneousCellularCalls.size() < 2) {
                              mSlotsSupportingSimultaneousCellularCalls.clear();
-@@ -534,7 +538,8 @@ public class PhoneConfigurationManager {
+                         }
+-                    } else {
+-                        log(msg.what + " failure. Not getting logical slots that support "
+-                                + "simultaneous calling." + ar.exception);
+-                        mSlotsSupportingSimultaneousCellularCalls.clear();
++                    } else if (phoneCount > 1) {
++                        loge("No valid simultaneous calling response");
+                     }
+                     updateSimultaneousSubIdsFromPhoneIdMappingAndNotify();
+                     notifySimultaneousCellularCallingSlotsChanged();
+@@ -534,7 +524,8 @@ public class PhoneConfigurationManager {
          log("updateSimultaneousCallingSupport: sending the request for "
                  + "getting the list of logical slots supporting simultaneous cellular calling");
          Message callback = Message.obtain(
@@ -418,7 +463,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..acbed01252ae437043d70ba3b50217ec
          mRadioConfig.updateSimultaneousCallingSupport(callback);
          log("updateSimultaneousCallingSupport: "
                  + "mSlotsSupportingSimultaneousCellularCalls = " +
-@@ -703,6 +708,7 @@ public class PhoneConfigurationManager {
+@@ -703,6 +694,7 @@ public class PhoneConfigurationManager {
                  maybeEnableCellularDSDASupport();
              } else {
                  // The number of active modems is 0 or 1, disable cellular DSDA:
@@ -8012,13 +8057,41 @@ index 0000000000000000000000000000000000000000..e0a43edcc7b85bc6489c8e839b4b49fb
 +if __name__ == "__main__":
 +    main()
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
-index e60c1f155f5e449abb40218618a2a03026632522..ad215a6e77368b7ccf4f0bf5cafd8587bfdce649 100644
+index e60c1f155f5e449abb40218618a2a03026632522..d65d160feca0d62e52d6c98a12960b4a28b7a4da 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
-@@ -306,6 +306,31 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -306,6 +306,59 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          assertEquals(Collections.emptySet(), cachedSimultaneousCallingSlots[0]);
      }
  
++    @Test
++    @SmallTest
++    public void testInvalidCallingSlotListClearsPreviousPair() throws Exception {
++        mPhones = new Phone[]{mPhone, mPhone1};
++        replaceInstance(PhoneFactory.class, "sPhones", null, mPhones);
++        init(2);
++        doReturn(2).when(mPhone).getSubId();
++        doReturn(3).when(mPhone1).getSubId();
++
++        for (Object invalid : new Object[]{null, List.of(1), Arrays.asList(0, null),
++                List.of(0, 1, 1), List.of(0, 2)}) {
++            replyWithCallingSlots(List.of(0, 1));
++            assertEquals(Set.of(0, 1), mPcm.getSlotsSupportingSimultaneousCellularCalls());
++            replyWithCallingSlots(invalid);
++            assertTrue(mPcm.getSlotsSupportingSimultaneousCellularCalls().isEmpty());
++        }
++    }
++
++    private void replyWithCallingSlots(Object slots) {
++        clearInvocations(mMockRadioConfig);
++        mPcm.updateSimultaneousCallingSupport();
++        ArgumentCaptor<Message> query = ArgumentCaptor.forClass(Message.class);
++        verify(mMockRadioConfig).updateSimultaneousCallingSupport(query.capture());
++        AsyncResult.forMessage(query.getValue(), slots, null);
++        query.getValue().sendToTarget();
++        processAllMessages();
++    }
++
 +    @Test
 +    @SmallTest
 +    public void testSimultaneousCallingIndicationSupersedesPendingQuery() throws Exception {
