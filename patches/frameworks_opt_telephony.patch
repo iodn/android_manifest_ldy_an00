@@ -1,3 +1,19 @@
+diff --git a/src/java/com/android/internal/telephony/BaseCommands.java b/src/java/com/android/internal/telephony/BaseCommands.java
+index 4cc9f51f6ddc3848ffe7cc771691492e52bd1da3..d0758fd78a84f0bd6941942386ee1af8f75cb23b 100644
+--- a/src/java/com/android/internal/telephony/BaseCommands.java
++++ b/src/java/com/android/internal/telephony/BaseCommands.java
+@@ -315,6 +315,11 @@ public abstract class BaseCommands implements CommandsInterface {
+         mApnUnthrottledRegistrants.addUnique(h, what, obj);
+     }
+ 
++    @Override
++    public void unregisterForApnUnthrottled(Handler h) {
++        mApnUnthrottledRegistrants.remove(h);
++    }
++
+     @Override
+     public void registerForSlicingConfigChanged(Handler h, int what, Object obj) {
+         mSlicingConfigChangedRegistrants.addUnique(h, what, obj);
 diff --git a/src/java/com/android/internal/telephony/CallForwardInfo.java b/src/java/com/android/internal/telephony/CallForwardInfo.java
 index 9d6cefd2d8791d8e0489342f82591f698d59d31d..a7233988273c9bab18af1812305532bef44360f4 100644
 --- a/src/java/com/android/internal/telephony/CallForwardInfo.java
@@ -20,6 +36,19 @@ index 9d6cefd2d8791d8e0489342f82591f698d59d31d..a7233988273c9bab18af1812305532be
      @Override
      public String toString() {
          return "[CallForwardInfo: status=" + (status == 0 ? " not active " : " active ")
+diff --git a/src/java/com/android/internal/telephony/CommandsInterface.java b/src/java/com/android/internal/telephony/CommandsInterface.java
+index b3c6c8ac30b43799605b5bbf88dd0d62f57f4685..191fd11cffa42652343f531bcc85495c993b586a 100644
+--- a/src/java/com/android/internal/telephony/CommandsInterface.java
++++ b/src/java/com/android/internal/telephony/CommandsInterface.java
+@@ -239,6 +239,8 @@ public interface CommandsInterface {
+     void unregisterForDataCallListChanged(Handler h);
+     /** Register for the apn unthrottled event */
+     void registerForApnUnthrottled(Handler h, int what, Object obj);
++    /** Unregister from the APN unthrottled event. */
++    void unregisterForApnUnthrottled(Handler h);
+ 
+     /** Register for the slicing config changed event */
+     void registerForSlicingConfigChanged(Handler h, int what, Object obj);
 diff --git a/src/java/com/android/internal/telephony/HonorLogicalChannelOwnership.java b/src/java/com/android/internal/telephony/HonorLogicalChannelOwnership.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..97a402b4a332f095b6dd20007c8570fc7d538f28
@@ -1411,6 +1440,18 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
      }
  
      /**
+diff --git a/src/java/com/android/internal/telephony/data/CellularDataService.java b/src/java/com/android/internal/telephony/data/CellularDataService.java
+index ee359b03d9dd69db6217a2ea10c97a7191ceff95..495a94ac0e4b071b5ec316c41a142198aa7858e3 100644
+--- a/src/java/com/android/internal/telephony/data/CellularDataService.java
++++ b/src/java/com/android/internal/telephony/data/CellularDataService.java
+@@ -361,6 +361,7 @@ public class CellularDataService extends DataService {
+         public void close() {
+             mPhone.mCi.unregisterForDataCallListChanged(mHandler);
+             mPhone.mCi.unregisterForDataCallListUpdated(mHandler);
++            mPhone.mCi.unregisterForApnUnthrottled(mHandler);
+         }
+     }
+ 
 diff --git a/src/java/com/android/internal/telephony/data/DataNetwork.java b/src/java/com/android/internal/telephony/data/DataNetwork.java
 index 4d85b5f6eafca496ea762636e00e8bf32c81eb27..aa907c4f2bf32976a5b1b102f43c7221f4dedb41 100644
 --- a/src/java/com/android/internal/telephony/data/DataNetwork.java
@@ -8296,6 +8337,44 @@ index 0000000000000000000000000000000000000000..1561d223c4e54cda347e3b26cf76814c
 +        verify(mPhone2, never()).setRadioCapability(any(), any());
 +    }
 +}
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/RILTest.java b/tests/telephonytests/src/com/android/internal/telephony/RILTest.java
+index 9115a2e6ad2a9ba35cc14bd4bc9c4f6344539f69..45f29f63daa44583de631accff097d08b55f3610 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/RILTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/RILTest.java
+@@ -2703,4 +2703,18 @@ public class RILTest extends TelephonyTest {
+         mRILUnderTest.getDataCallList(handler.obtainMessage());
+         assertTrue(latch.await(3, TimeUnit.SECONDS));
+     }
++
++    @Test
++    public void testUnregisterApnUnthrottledKeepsOtherProvider() {
++        Handler cellular = new Handler(Looper.myLooper());
++        Handler wlan = new Handler(Looper.myLooper());
++        int before = mRILUnderTest.mApnUnthrottledRegistrants.size();
++        mRILUnderTest.registerForApnUnthrottled(cellular, 1, null);
++        mRILUnderTest.registerForApnUnthrottled(wlan, 2, null);
++        mRILUnderTest.unregisterForApnUnthrottled(wlan);
++        mRILUnderTest.unregisterForApnUnthrottled(wlan);
++        assertEquals(before + 1, mRILUnderTest.mApnUnthrottledRegistrants.size());
++        mRILUnderTest.unregisterForApnUnthrottled(cellular);
++        assertEquals(before, mRILUnderTest.mApnUnthrottledRegistrants.size());
++    }
+ }
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/SimulatedCommandsVerifier.java b/tests/telephonytests/src/com/android/internal/telephony/SimulatedCommandsVerifier.java
+index c668481eafa453fabac17929bcd7e353b4137cb2..074c3b0b6056443b506aa4ab7958637ab39fb667 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/SimulatedCommandsVerifier.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/SimulatedCommandsVerifier.java
+@@ -162,6 +162,10 @@ public class SimulatedCommandsVerifier implements CommandsInterface {
+ 
+     }
+ 
++    @Override
++    public void unregisterForApnUnthrottled(Handler h) {
++    }
++
+     @Override
+     public void registerForInCallVoicePrivacyOn(Handler h, int what, Object obj) {
+ 
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
 index ce838771c13de9128d27adaf4ab59e948025d811..cf7294391e9839bdf484fb34a7c9682b156b4e64 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
