@@ -1570,6 +1570,68 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
      }
  
      /**
+diff --git a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
+index 66c732efb43abd8a5223032b85344fbe8a19d64c..84c6a2b6e9ec5ca016730ac7c524ab8359460693 100644
+--- a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
++++ b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
+@@ -94,12 +94,15 @@ public class SimultaneousCallingTracker {
+         mHandler = new ConfigManagerHandler();
+         mPhoneConfigurationManager = PhoneConfigurationManager.getInstance();
+         mPhoneConfigurationManager.addListener(mPhoneConfigurationManagerListener);
++        mPhoneConfigurationManager.registerForSimultaneousCellularCallingSlotsChanged(
++                this::onSimultaneousCellularCallingSlotsChanged);
+         PhoneConfigurationManager.registerForMultiSimConfigChange(mHandler,
+                 EVENT_MULTI_SIM_CONFIG_CHANGED, null);
+         TelephonyRegistryManager telephonyRegistryManager = (TelephonyRegistryManager)
+                 context.getSystemService(Context.TELEPHONY_REGISTRY_SERVICE);
+         telephonyRegistryManager.addOnSubscriptionsChangedListener(
+                 mSubscriptionsChangedListener, new HandlerExecutor(mHandler));
++        mHandler.sendEmptyMessage(EVENT_PHONE_CAPABILITY_CHANGED);
+     }
+ 
+     /**
+@@ -121,7 +124,7 @@ public class SimultaneousCallingTracker {
+         public void handleMessage(Message msg) {
+             Log.v(LOG_TAG, "Received EVENT " + msg.what);
+             switch (msg.what) {
+-                case EVENT_PHONE_CAPABILITY_CHANGED -> {
++                case EVENT_PHONE_CAPABILITY_CHANGED, EVENT_DEVICE_CONFIG_CHANGED -> {
+                     checkSimultaneousCallingDeviceCapability();
+                 }
+                 case EVENT_SUBSCRIPTION_CHANGED -> {
+@@ -138,7 +141,7 @@ public class SimultaneousCallingTracker {
+                         handleSimultaneousCallingSupportChanged();
+                     }
+                 }
+-                case EVENT_DEVICE_CONFIG_CHANGED, EVENT_IMS_REGISTRATION_CHANGED -> {
++                case EVENT_IMS_REGISTRATION_CHANGED -> {
+                     updateSimultaneousCallSupportMap();
+                 }
+                 default -> Log.i(LOG_TAG, "Received unknown event: " + msg.what);
+@@ -221,10 +224,20 @@ public class SimultaneousCallingTracker {
+             };
+ 
+     private void checkSimultaneousCallingDeviceCapability() {
+-        if (mPhoneConfigurationManager.getNumberOfModemsWithSimultaneousVoiceConnections() > 1) {
++        boolean capable = mPhoneConfigurationManager
++                .getNumberOfModemsWithSimultaneousVoiceConnections() > 1;
++        if (capable == isDeviceSimultaneousCallingCapable) {
++            if (capable) updateSimultaneousCallSupportMap();
++            return;
++        }
++        if (capable) {
++            // Subscriptions may already have been reported before the radio capability arrived.
+             isDeviceSimultaneousCallingCapable = true;
+-            mPhoneConfigurationManager.registerForSimultaneousCellularCallingSlotsChanged(
+-                    this::onSimultaneousCellularCallingSlotsChanged);
++            updatePhoneMapAndSimultaneousCallSupportMap();
++        } else {
++            disableSimultaneousCallingSupport();
++            isDeviceSimultaneousCallingCapable = false;
++            handleSimultaneousCallingSupportChanged();
+         }
+     }
+ 
 diff --git a/src/java/com/android/internal/telephony/data/CellularDataService.java b/src/java/com/android/internal/telephony/data/CellularDataService.java
 index ee359b03d9dd69db6217a2ea10c97a7191ceff95..495a94ac0e4b071b5ec316c41a142198aa7858e3 100644
 --- a/src/java/com/android/internal/telephony/data/CellularDataService.java
@@ -8657,6 +8719,39 @@ index c668481eafa453fabac17929bcd7e353b4137cb2..074c3b0b6056443b506aa4ab7958637a
      @Override
      public void registerForInCallVoicePrivacyOn(Handler h, int what, Object obj) {
  
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
+index a5f35794324ac3f421c8a5aee764e58aa8c5726c..462b04be8b09194145353a9caeb01b7167869cf8 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
+@@ -212,6 +212,28 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
+         processAllMessages();
+     }
+ 
++    @Test
++    @SmallTest
++    public void testSubscriptionReadyBeforeSimultaneousCallingCapability() throws Exception {
++        init(2);
++        setAndVerifyStaticCapability(STATIC_DSDA_CAPABILITY);
++        setAndVerifySlotsSupportingSimultaneousCellularCalling(Arrays.asList(0, 1));
++
++        // The radio capability can arrive after the only subscription notification.
++        assertEquals(Set.of(110), mSct.getSubIdsSupportingSimultaneousCalling(10));
++        assertEquals(Set.of(10), mSct.getSubIdsSupportingSimultaneousCalling(110));
++
++        mPcm.updateRadioCapability();
++        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
++        verify(mMockRadioConfig, times(2)).getPhoneCapability(captor.capture());
++        Message msg = captor.getValue();
++        AsyncResult.forMessage(msg, PhoneCapability.DEFAULT_DSDS_CAPABILITY, null);
++        msg.sendToTarget();
++        processAllMessages();
++        assertFalse(mSct.isDeviceSimultaneousCallingCapable);
++        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(10).isEmpty());
++    }
++
+     /**
+      * Test that simultaneous calling is not supported when the device is only capable of a max
+      * active voice count of 1.
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
 index ce838771c13de9128d27adaf4ab59e948025d811..cf7294391e9839bdf484fb34a7c9682b156b4e64 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
