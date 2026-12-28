@@ -1411,6 +1411,216 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
      }
  
      /**
+diff --git a/src/java/com/android/internal/telephony/data/DataSettingsManager.java b/src/java/com/android/internal/telephony/data/DataSettingsManager.java
+index a189a22ec4587fa2205906cb9cc26c293350b3a3..ccf8f5a217b0c76c5e687555c965ae5c7d26713a 100644
+--- a/src/java/com/android/internal/telephony/data/DataSettingsManager.java
++++ b/src/java/com/android/internal/telephony/data/DataSettingsManager.java
+@@ -43,7 +43,6 @@ import android.util.SparseArray;
+ 
+ import com.android.internal.telephony.GlobalSettingsHelper;
+ import com.android.internal.telephony.Phone;
+-import com.android.internal.telephony.PhoneConstants;
+ import com.android.internal.telephony.PhoneFactory;
+ import com.android.internal.telephony.SettingsObserver;
+ import com.android.internal.telephony.TelephonyCapabilities;
+@@ -297,15 +296,12 @@ public class DataSettingsManager extends Handler {
+                 Settings.Global.getUriFor(Settings.Global.DEVICE_PROVISIONING_MOBILE_DATA_ENABLED),
+                 EVENT_PROVISIONING_DATA_ENABLED_CHANGED);
+         if (hasCalling()) {
+-            mPhone.getCallTracker().registerForVoiceCallStarted(this, EVENT_CALL_STATE_CHANGED,
+-                    null);
+-            mPhone.getCallTracker().registerForVoiceCallEnded(this, EVENT_CALL_STATE_CHANGED, null);
+-        }
+-        if (hasCalling() && mPhone.getImsPhone() != null) {
+-            mPhone.getImsPhone().getCallTracker().registerForVoiceCallStarted(
+-                    this, EVENT_CALL_STATE_CHANGED, null);
+-            mPhone.getImsPhone().getCallTracker().registerForVoiceCallEnded(
+-                    this, EVENT_CALL_STATE_CHANGED, null);
++            // Call-start can arrive while still ringing. Also observe the answer on the same SIM.
++            mPhone.registerForPreciseCallStateChanged(this, EVENT_CALL_STATE_CHANGED, null);
++            if (mPhone.getImsPhone() != null) {
++                mPhone.getImsPhone().registerForPreciseCallStateChanged(
++                        this, EVENT_CALL_STATE_CHANGED, null);
++            }
+         }
+         // some overall mobile data override policy depend on whether DDS is user data enabled.
+         for (Phone phone : PhoneFactory.getPhones()) {
+@@ -871,7 +867,7 @@ public class DataSettingsManager extends Handler {
+         if (isMobileDataPolicyEnabled(TelephonyManager
+                 .MOBILE_DATA_POLICY_DATA_ON_NON_DEFAULT_DURING_VOICE_CALL)) {
+             overridden |= isNonDds && isDdsUserEnabled
+-                    && mPhone.getState() != PhoneConstants.State.IDLE;
++                    && VoiceCallPriority.forPhone(mPhone) == VoiceCallPriority.ACTIVE;
+         }
+ 
+         // mobile data policy : auto data switch
+diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+index 6d2e77d643659465a33645bb84126d973a80ca6d..2e10f9cb0aa3bdf58122d5e2c6fedc15f68acade 100644
+--- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
++++ b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+@@ -67,7 +67,6 @@ import android.util.SparseIntArray;
+ import com.android.ims.ImsException;
+ import com.android.ims.ImsManager;
+ import com.android.internal.annotations.VisibleForTesting;
+-import com.android.internal.telephony.Call;
+ import com.android.internal.telephony.CommandException;
+ import com.android.internal.telephony.ISetOpportunisticDataCallback;
+ import com.android.internal.telephony.IccCard;
+@@ -260,9 +259,9 @@ public class PhoneSwitcher extends Handler {
+     // If no preference is set, its value will be INVALID_SUBSCRIPTION_ID.
+     private int mOpportunisticSetDataSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+ 
+-    // The phone ID that has an active voice call. If set, and its mobile data setting is on,
+-    // it will become the mPreferredDataPhoneId.
++    // Track ringing for call lifecycle and emergency handling, without moving data before answer.
+     protected int mPhoneIdInVoiceCall = SubscriptionManager.INVALID_PHONE_INDEX;
++    private VoiceCallPriority mVoiceCallPriority = VoiceCallPriority.NONE;
+ 
+     @VisibleForTesting
+     // It decides:
+@@ -434,25 +433,25 @@ public class PhoneSwitcher extends Handler {
+     }
+ 
+     private boolean updatesIfPhoneInVoiceCallChanged() {
+-        int oldPhoneIdInVoiceCall = mPhoneIdInVoiceCall;
+-        // If there's no active call, the value will become INVALID_PHONE_INDEX
+-        // and internet data will be switched back to system selected or user selected
+-        // subscription.
+-        mPhoneIdInVoiceCall = SubscriptionManager.INVALID_PHONE_INDEX;
++        int phoneId = SubscriptionManager.INVALID_PHONE_INDEX;
++        VoiceCallPriority priority = VoiceCallPriority.NONE;
+         for (Phone phone : PhoneFactory.getPhones()) {
+-            if (isPhoneInVoiceCall(phone) || isPhoneInVoiceCall(phone.getImsPhone())) {
+-                mPhoneIdInVoiceCall = phone.getPhoneId();
+-                break;
++            VoiceCallPriority candidate = VoiceCallPriority.forPhone(phone);
++            // Keep the current owner on ties. A second SIM ringing must not preempt a live call.
++            if (candidate.compareTo(priority) > 0 || (candidate == priority
++                    && candidate != VoiceCallPriority.NONE
++                    && phone.getPhoneId() == mPhoneIdInVoiceCall)) {
++                phoneId = phone.getPhoneId();
++                priority = candidate;
+             }
+         }
+ 
+-        if (mPhoneIdInVoiceCall != oldPhoneIdInVoiceCall) {
+-            logl("isPhoneInVoiceCallChanged from phoneId " + oldPhoneIdInVoiceCall
+-                    + " to phoneId " + mPhoneIdInVoiceCall);
+-            return true;
+-        } else {
+-            return false;
+-        }
++        if (phoneId == mPhoneIdInVoiceCall && priority == mVoiceCallPriority) return false;
++        logl("Voice call: phone " + mPhoneIdInVoiceCall + " " + mVoiceCallPriority
++                + " to phone " + phoneId + " " + priority);
++        mPhoneIdInVoiceCall = phoneId;
++        mVoiceCallPriority = priority;
++        return true;
+     }
+ 
+     /**
+@@ -702,7 +701,7 @@ public class PhoneSwitcher extends Handler {
+                 break;
+             }
+             case EVENT_PRECISE_CALL_STATE_CHANGED: {
+-                // If the phoneId in voice call didn't change, do nothing.
++                // Answering an incoming call changes priority without changing phone ID.
+                 if (!updatesIfPhoneInVoiceCallChanged()) {
+                     break;
+                 }
+@@ -1182,8 +1181,8 @@ public class PhoneSwitcher extends Handler {
+                         newActivePhones.add(i);
+                     }
+                 } else {
+-                    // First try to activate phone in voice call.
+-                    if (mPhoneIdInVoiceCall != SubscriptionManager.INVALID_PHONE_INDEX) {
++                    // A ringing-only phone must not evict data on a single-attach modem.
++                    if (mVoiceCallPriority == VoiceCallPriority.ACTIVE) {
+                         newActivePhones.add(mPhoneIdInVoiceCall);
+                     }
+ 
+@@ -1423,6 +1422,7 @@ public class PhoneSwitcher extends Handler {
+      * @return {@code true} if should switch data to the phone in voice call
+      */
+     private boolean shouldSwitchDataDueToInCall() {
++        if (mVoiceCallPriority != VoiceCallPriority.ACTIVE) return false;
+         Phone voicePhone = findPhoneById(mPhoneIdInVoiceCall);
+         Phone defaultDataPhone = getPhoneBySubId(mPrimaryDataSubId);
+         return defaultDataPhone != null // check user enabled data
+@@ -1714,25 +1714,6 @@ public class PhoneSwitcher extends Handler {
+                 subId, needValidation ? 1 : 0, callback).sendToTarget();
+     }
+ 
+-    protected boolean isPhoneInVoiceCall(Phone phone) {
+-        if (phone == null) {
+-            return false;
+-        }
+-        Call bgCall = phone.getBackgroundCall();
+-        Call fgCall = phone.getForegroundCall();
+-        Call ringingCall = phone.getRingingCall();
+-        if (bgCall == null || fgCall == null || ringingCall == null) {
+-            return false;
+-        }
+-        // A phone in voice call might trigger data being switched to it.
+-        // Exclude dialing to give modem time to process an EMC first before dealing with DDS switch
+-        // Include alerting because modem RLF leads to delay in switch, so carrier required to
+-        // switch in alerting phase.
+-        return (!bgCall.isIdle() && bgCall.getState() != Call.State.DIALING)
+-                || (!fgCall.isIdle() && fgCall.getState() != Call.State.DIALING)
+-                || (!ringingCall.isIdle() && ringingCall.getState() != Call.State.DIALING);
+-    }
+-
+     private void updateHalCommandToUse() {
+         mHalCommandToUse = mRadioConfig.isSetPreferredDataCommandSupported()
+                 ? HAL_COMMAND_PREFERRED_DATA : HAL_COMMAND_ALLOW_DATA;
+@@ -1875,6 +1856,7 @@ public class PhoneSwitcher extends Handler {
+         pw.println("mMaxDataAttachModemCount=" + mMaxDataAttachModemCount);
+         pw.println("mActiveModemCount=" + mActiveModemCount);
+         pw.println("mPhoneIdInVoiceCall=" + mPhoneIdInVoiceCall);
++        pw.println("mVoiceCallPriority=" + mVoiceCallPriority);
+         pw.println("mCurrentDdsSwitchFailure=" + mCurrentDdsSwitchFailure);
+         pw.println("mLastSwitchPreferredDataReason="
+                 + switchReasonToString(mLastSwitchPreferredDataReason));
+diff --git a/src/java/com/android/internal/telephony/data/VoiceCallPriority.java b/src/java/com/android/internal/telephony/data/VoiceCallPriority.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8f11eeef5255e84efe96ea5767b150b2480ee25
+--- /dev/null
++++ b/src/java/com/android/internal/telephony/data/VoiceCallPriority.java
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.android.internal.telephony.data;
++
++import com.android.internal.telephony.Call;
++import com.android.internal.telephony.Phone;
++
++/** Call priority for selecting a temporary data subscription, in ascending order. */
++enum VoiceCallPriority {
++    NONE, RINGING, ACTIVE;
++
++    static VoiceCallPriority forPhone(Phone phone) {
++        VoiceCallPriority cs = forTransport(phone);
++        if (cs == ACTIVE) return ACTIVE;
++        VoiceCallPriority ims = forTransport(phone.getImsPhone());
++        return cs.compareTo(ims) >= 0 ? cs : ims;
++    }
++
++    private static VoiceCallPriority forTransport(Phone phone) {
++        if (phone == null) return NONE;
++        VoiceCallPriority foreground = priority(phone.getForegroundCall());
++        VoiceCallPriority background = priority(phone.getBackgroundCall());
++        if (foreground == ACTIVE || background == ACTIVE) return ACTIVE;
++        if (foreground == RINGING || background == RINGING) return RINGING;
++        return priority(phone.getRingingCall());
++    }
++
++    private static VoiceCallPriority priority(Call call) {
++        if (call == null) return NONE;
++        Call.State state = call.getState();
++        // Leave dialing to emergency handling. Preserve the carrier's outgoing alerting switch.
++        if (state == null || !state.isAlive() || state == Call.State.DIALING) return NONE;
++        return state.isRinging() ? RINGING : ACTIVE;
++    }
++}
 diff --git a/src/java/com/android/internal/telephony/euicc/EuiccConnector.java b/src/java/com/android/internal/telephony/euicc/EuiccConnector.java
 index b919bdd05cf85660722a8df5d392925c9c07c700..243b4327afdfc1024c08cb03562c480d92a17cca 100644
 --- a/src/java/com/android/internal/telephony/euicc/EuiccConnector.java
@@ -7983,6 +8193,128 @@ index 0000000000000000000000000000000000000000..1561d223c4e54cda347e3b26cf76814c
 +        verify(mPhone2, never()).setRadioCapability(any(), any());
 +    }
 +}
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
+index ce838771c13de9128d27adaf4ab59e948025d811..cf7294391e9839bdf484fb34a7c9682b156b4e64 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/data/DataSettingsManagerTest.java
+@@ -42,6 +42,8 @@ import android.testing.AndroidTestingRunner;
+ import android.testing.TestableLooper;
+ import android.util.SparseArray;
+ 
++import com.android.internal.telephony.Call;
++import com.android.internal.telephony.GsmCdmaCall;
+ import com.android.internal.telephony.Phone;
+ import com.android.internal.telephony.PhoneFactory;
+ import com.android.internal.telephony.TelephonyTest;
+@@ -180,6 +182,35 @@ public class DataSettingsManagerTest extends TelephonyTest {
+         assertFalse(mDataSettingsManagerUT.isDataRoamingEnabled());
+     }
+ 
++    @Test
++    public void testCallOnlyPolicyDoesNotEnableDataOnRing() throws Exception {
++        doReturn(2).when(mSubscriptionManagerService).getDefaultDataSubId();
++        doReturn(1).when(mSubscriptionManagerService).getPhoneId(2);
++        doReturn(2).when(mPhone2).getSubId();
++        doReturn(true).when(mPhone2).isUserDataEnabled();
++        doReturn(Mockito.mock(DataSettingsManager.class)).when(mPhone2).getDataSettingsManager();
++        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
++        GsmCdmaCall incoming = Mockito.mock(GsmCdmaCall.class);
++        doReturn(Call.State.INCOMING).when(incoming).getState();
++        doReturn(incoming).when(mPhone).getRingingCall();
++        mDataSettingsManagerUT.setDataEnabled(TelephonyManager.DATA_ENABLED_REASON_USER, false, "");
++        mDataSettingsManagerUT.setMobileDataPolicy(
++                TelephonyManager.MOBILE_DATA_POLICY_DATA_ON_NON_DEFAULT_DURING_VOICE_CALL, true);
++        processAllMessages();
++        assertFalse(mDataSettingsManagerUT.isDataEnabled());
++
++        doReturn(Call.State.ACTIVE).when(incoming).getState();
++        doReturn(incoming).when(mPhone).getForegroundCall();
++        mDataSettingsManagerUT.sendEmptyMessage(2 /* EVENT_CALL_STATE_CHANGED */);
++        processAllMessages();
++        assertTrue(mDataSettingsManagerUT.isDataEnabled());
++
++        doReturn(Call.State.DISCONNECTED).when(incoming).getState();
++        mDataSettingsManagerUT.sendEmptyMessage(2 /* EVENT_CALL_STATE_CHANGED */);
++        processAllMessages();
++        assertFalse(mDataSettingsManagerUT.isDataEnabled());
++    }
++
+     @Test
+     public void testUpdateDataEnabledAndNotifyOverride() throws Exception {
+         // Mock another DDS phone.
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
+index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..f9274e40e11f388062242000619cd4b4dd69ec7e 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
+@@ -725,30 +725,55 @@ public class PhoneSwitcherTest extends TelephonyTest {
+         assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
+     }
+     @Test
+-    public void testNonDefaultDataPhoneInCall_ImsCallIncomingOnLte_shouldSwitchDds()
+-            throws Exception {
++    public void testIncomingImsCallKeepsDataUntilAnswered() throws Exception {
+         initialize();
+         setAllPhonesInactive();
+-
+-        // Phone 0 has sub 1, phone 1 has sub 2.
+-        // Sub 1 is default data sub.
+-        // Both are active subscriptions are active sub, as they are in both active slots.
+         setSlotIndexToSubId(0, 1);
+         setSlotIndexToSubId(1, 2);
+         setDefaultDataSubId(1);
+         processAllMessages();
+-
+-        // Phone 0 should be the default data phoneId.
+-        assertEquals(0, mPhoneSwitcherUT.getPreferredDataPhoneId());
+-
+-        // Phone2 has active IMS call on LTE. And data of DEFAULT apn is enabled. This should
+-        // trigger data switch.
+         doReturn(mImsPhone2).when(mPhone2).getImsPhone();
+         doReturn(true).when(mDataSettingsManager2).isDataEnabled();
+         mockImsRegTech(1, REGISTRATION_TECH_LTE);
++        clearInvocations(mMockRadioConfig);
++
++        // Declining a call should not move the data modem, even momentarily.
+         notifyPhoneAsInIncomingCall(mImsPhone2);
++        assertEquals(0, mPhoneSwitcherUT.getPreferredDataPhoneId());
++        notifyPhoneAsInactive(mImsPhone2);
++        verify(mMockRadioConfig, never()).setPreferredDataModem(anyInt(), any());
+ 
+-        // Phone 1 should become the preferred data phone.
++        // An answer changes call state on the same phone. No data-setting event is required.
++        notifyPhoneAsInIncomingCall(mImsPhone2);
++        notifyPhoneAsInCall(mImsPhone2);
++        assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
++        notifyPhoneAsInactive(mImsPhone2);
++        assertEquals(0, mPhoneSwitcherUT.getPreferredDataPhoneId());
++    }
++
++    @Test
++    public void testSimOneRingingDoesNotPreemptSimTwoCall() throws Exception {
++        initialize();
++        setAllPhonesInactive();
++        setSlotIndexToSubId(0, 1);
++        setSlotIndexToSubId(1, 2);
++        setDefaultDataSubId(2);
++        processAllMessages();
++        doReturn(true).when(mPhone2).isUserDataEnabled();
++        doReturn(true).when(mDataSettingsManager).isDataEnabled();
++        mockImsRegTech(0, REGISTRATION_TECH_LTE);
++        notifyPhoneAsInCall(mPhone2);
++        doReturn(mIncomingCall).when(mPhone).getRingingCall();
++        mPhoneSwitcherUT.sendEmptyMessage(EVENT_PRECISE_CALL_STATE_CHANGED);
++        processAllMessages();
++        assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
++
++        notifyPhoneAsInactive(mPhone2);
++        assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
++        doReturn(mInactiveCall).when(mPhone).getRingingCall();
++        notifyPhoneAsInCall(mPhone);
++        assertEquals(0, mPhoneSwitcherUT.getPreferredDataPhoneId());
++        notifyPhoneAsInactive(mPhone);
+         assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
+     }
+ 
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/uicc/UiccControllerTest.java b/tests/telephonytests/src/com/android/internal/telephony/uicc/UiccControllerTest.java
 index 990b28ab4f8b3c38175c93b068f2c06c741fdb24..9be5dd901b055dbb7fb7862cd8c027c590a50c30 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/uicc/UiccControllerTest.java
