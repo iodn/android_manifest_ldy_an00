@@ -13863,10 +13863,100 @@ index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..41a4fa5d4faede87f9a1919f6f68aa9b
                              serviceProvider.close();
                          }
 diff --git a/telephony/java/android/telephony/data/QualifiedNetworksService.java b/telephony/java/android/telephony/data/QualifiedNetworksService.java
-index 45b5149451cd104b95b7ee22d6f2ae8220e09183..f84792d455f685aa7dd89eac623a0b42778b4485 100644
+index 45b5149451cd104b95b7ee22d6f2ae8220e09183..3061d7e4dfdbc747c0c3c6f59a3ec3ef76173da2 100644
 --- a/telephony/java/android/telephony/data/QualifiedNetworksService.java
 +++ b/telephony/java/android/telephony/data/QualifiedNetworksService.java
-@@ -380,7 +380,7 @@ public abstract class QualifiedNetworksService extends Service {
+@@ -38,7 +38,6 @@ import android.util.SparseArray;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.telephony.IIntegerConsumer;
+-import com.android.internal.util.FunctionalUtils;
+ import com.android.telephony.Rlog;
+ 
+ import java.util.List;
+@@ -75,11 +74,8 @@ public abstract class QualifiedNetworksService extends Service {
+     private static final int QNS_CREATE_NETWORK_AVAILABILITY_PROVIDER               = 1;
+     private static final int QNS_REMOVE_NETWORK_AVAILABILITY_PROVIDER               = 2;
+     private static final int QNS_REMOVE_ALL_NETWORK_AVAILABILITY_PROVIDERS          = 3;
+-    private static final int QNS_UPDATE_QUALIFIED_NETWORKS                          = 4;
+     private static final int QNS_APN_THROTTLE_STATUS_CHANGED                        = 5;
+     private static final int QNS_EMERGENCY_DATA_NETWORK_PREFERRED_TRANSPORT_CHANGED = 6;
+-    private static final int QNS_REQUEST_NETWORK_VALIDATION                         = 7;
+-    private static final int QNS_RECONNECT_QUALIFIED_NETWORK                        = 8;
+ 
+     private final HandlerThread mHandlerThread;
+ 
+@@ -177,8 +173,12 @@ public abstract class QualifiedNetworksService extends Service {
+                 @ApnType int apnTypes, @NonNull List<Integer> qualifiedNetworkTypes) {
+             int[] qualifiedNetworkTypesArray =
+                     qualifiedNetworkTypes.stream().mapToInt(i->i).toArray();
+-            mHandler.obtainMessage(QNS_UPDATE_QUALIFIED_NETWORKS, mSlotIndex, apnTypes,
+-                    qualifiedNetworkTypesArray).sendToTarget();
++            // A replacement provider may already occupy this slot when the queue drains.
++            mHandler.post(() -> {
++                if (mProviders.get(mSlotIndex) == this) {
++                    onUpdateQualifiedNetworkTypes(apnTypes, qualifiedNetworkTypesArray);
++                }
++            });
+         }
+ 
+         /**
+@@ -211,8 +211,11 @@ public abstract class QualifiedNetworksService extends Service {
+          */
+         public final void reconnectQualifiedNetworkType(@ApnType int apnTypes,
+                 @AccessNetworkConstants.RadioAccessNetworkType int qualifiedNetworkType) {
+-            mHandler.obtainMessage(QNS_RECONNECT_QUALIFIED_NETWORK, mSlotIndex, apnTypes,
+-                    new Integer(qualifiedNetworkType)).sendToTarget();
++            mHandler.post(() -> {
++                if (mProviders.get(mSlotIndex) == this) {
++                    onReconnectQualifiedNetworkType(apnTypes, qualifiedNetworkType);
++                }
++            });
+         }
+ 
+         private void onUpdateQualifiedNetworkTypes(
+@@ -297,25 +300,21 @@ public abstract class QualifiedNetworksService extends Service {
+                 }
+             };
+ 
+-            // Move to the internal handler and process it.
+-            mHandler.obtainMessage(
+-                            QNS_REQUEST_NETWORK_VALIDATION,
+-                            mSlotIndex,
+-                            0,
+-                            new NetworkValidationRequestData(networkCapability, callback))
+-                    .sendToTarget();
+-        }
+-
+-        /** Process a network validation request on the internal handler. */
+-        private void onRequestNetworkValidation(NetworkValidationRequestData data) {
+-            try {
+-                log("onRequestNetworkValidation");
+-                // Callback to request a network validation.
+-                mCallback.onNetworkValidationRequested(data.mNetworkCapability, data.mCallback);
+-            } catch (RemoteException | NullPointerException e) {
+-                loge("Failed to call onRequestNetworkValidation. " + e);
+-                FunctionalUtils.ignoreRemoteException(data.mCallback::accept)
+-                        .accept(DataServiceCallback.RESULT_ERROR_UNSUPPORTED);
++            boolean queued = mHandler.post(() -> {
++                if (mProviders.get(mSlotIndex) == this && mCallback != null) {
++                    try {
++                        mCallback.onNetworkValidationRequested(networkCapability, callback);
++                        return;
++                    } catch (RemoteException e) {
++                        loge("Failed to call onRequestNetworkValidation. " + e);
++                    }
++                }
++                executor.execute(() -> resultCodeCallback.accept(
++                        DataServiceCallback.RESULT_ERROR_UNSUPPORTED));
++            });
++            if (!queued) {
++                executor.execute(() -> resultCodeCallback.accept(
++                        DataServiceCallback.RESULT_ERROR_UNSUPPORTED));
+             }
+         }
+ 
+@@ -380,28 +379,13 @@ public abstract class QualifiedNetworksService extends Service {
  
                  case QNS_REMOVE_ALL_NETWORK_AVAILABILITY_PROVIDERS:
                      for (int i = 0; i < mProviders.size(); i++) {
@@ -13875,7 +13965,28 @@ index 45b5149451cd104b95b7ee22d6f2ae8220e09183..f84792d455f685aa7dd89eac623a0b42
                          if (provider != null) {
                              provider.close();
                          }
-@@ -449,7 +449,8 @@ public abstract class QualifiedNetworksService extends Service {
+                     }
+                     mProviders.clear();
+                     break;
+-
+-                case QNS_UPDATE_QUALIFIED_NETWORKS:
+-                    if (provider == null) break;
+-                    provider.onUpdateQualifiedNetworkTypes(message.arg2, (int[]) message.obj);
+-                    break;
+-
+-                case QNS_REQUEST_NETWORK_VALIDATION:
+-                    if (provider == null) break;
+-                    provider.onRequestNetworkValidation((NetworkValidationRequestData) message.obj);
+-                    break;
+-
+-                case QNS_RECONNECT_QUALIFIED_NETWORK:
+-                    if (provider == null) break;
+-                    provider.onReconnectQualifiedNetworkType(message.arg2, (Integer) message.obj);
+-                    break;
+             }
+         }
+     }
+@@ -449,7 +433,8 @@ public abstract class QualifiedNetworksService extends Service {
      /** @hide */
      @Override
      public void onDestroy() {
@@ -13885,6 +13996,24 @@ index 45b5149451cd104b95b7ee22d6f2ae8220e09183..f84792d455f685aa7dd89eac623a0b42
      }
  
      /**
+@@ -486,17 +471,6 @@ public abstract class QualifiedNetworksService extends Service {
+         }
+     }
+ 
+-    private static final class NetworkValidationRequestData {
+-        final @NetCapability int mNetworkCapability;
+-        final IIntegerConsumer mCallback;
+-
+-        private NetworkValidationRequestData(@NetCapability int networkCapability,
+-                @NonNull IIntegerConsumer callback) {
+-            mNetworkCapability = networkCapability;
+-            mCallback = callback;
+-        }
+-    }
+-
+     private void log(String s) {
+         Rlog.d(TAG, s);
+     }
 diff --git a/telephony/java/android/telephony/ims/ImsCallForwardInfo.java b/telephony/java/android/telephony/ims/ImsCallForwardInfo.java
 index 1c2cac27eb377c358043b2af9175dce2fa4dee2c..b40d7bc199928cbd70ff0e38bbcb2a3e8310e5eb 100644
 --- a/telephony/java/android/telephony/ims/ImsCallForwardInfo.java

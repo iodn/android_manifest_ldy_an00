@@ -60,15 +60,15 @@
     },
     {
       "path": "frameworks/base",
-      "revision": "09522ef8f407e40d594071bffaa3355772433243",
-      "tree": "11e60f80ee71a6a1fa61f55b3f3f36b3b147ceba",
+      "revision": "e4fa37d93c2ee651853333f6677976f96e2bed4b",
+      "tree": "9c60d5f0b985799da3f7e76ff528de8a47dd3261",
       "base_revision": "2b6dce09677a79238196ffb0dbb7d1ccd8243abe",
       "patch": "patches/frameworks_base.patch",
-      "patch_sha256": "a52679c03a6adbf418ed9829e1528c67fde65fadc83c729afd7cc87e204a618b",
+      "patch_sha256": "4fbfbb3c3efffd23803e43fd1020284bee070beb54953a98e697bdca0c77d76d",
       "patch_tree_verified": true,
       "remote_url": "https://github.com/LineageOS/android_frameworks_base",
-      "target_snapshot_revision": "09522ef8f407e40d594071bffaa3355772433243",
-      "target_snapshot_tree": "11e60f80ee71a6a1fa61f55b3f3f36b3b147ceba",
+      "target_snapshot_revision": "e4fa37d93c2ee651853333f6677976f96e2bed4b",
+      "target_snapshot_tree": "9c60d5f0b985799da3f7e76ff528de8a47dd3261",
       "historical_public_snapshot": {
         "revision": "193c50e5fb7e8278190f57048af9fab5a7098fb4",
         "tree": "5c28bc283ee9569918f5eba680041eedc509e857"
