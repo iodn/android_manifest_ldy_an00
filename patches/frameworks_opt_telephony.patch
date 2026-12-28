@@ -1571,10 +1571,31 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
  
      /**
 diff --git a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
-index 66c732efb43abd8a5223032b85344fbe8a19d64c..7fe1d3d645f5ee112ba147d0f6c6e93a9bc8b28d 100644
+index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fbd1b4064a 100644
 --- a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
 +++ b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
-@@ -94,12 +94,15 @@ public class SimultaneousCallingTracker {
+@@ -55,16 +55,17 @@ public class SimultaneousCallingTracker {
+     private Map<Phone, Set<Phone>> mVoiceCapablePhoneMap = new HashMap<>();
+ 
+     @VisibleForTesting
+-    public boolean isDeviceSimultaneousCallingCapable = false;
++    public volatile boolean isDeviceSimultaneousCallingCapable = false;
+     public Set<Listener> mListeners = new CopyOnWriteArraySet<>();
+     private final PhoneConfigurationManager mPhoneConfigurationManager;
+     private final Handler mHandler;
+ 
+     /**
+-     * A dynamic map of all the Phone IDs mapped to the set of {@link Phone} objects each
++     * A dynamic map of the current phones mapped to the set of {@link Phone} objects each
+      * {@link Phone} supports simultaneous calling (DSDA) with.
+      */
+-    private Map<Integer, Set<Phone>> mSimultaneousCallPhoneSupportMap = new HashMap<>();
++    private volatile Map<Phone, Set<Phone>> mSimultaneousCallPhoneSupportMap =
++            Collections.emptyMap();
+     private static final String LOG_TAG = "SimultaneousCallingTracker";
+     protected static final int EVENT_SUBSCRIPTION_CHANGED         = 101;
+     protected static final int EVENT_PHONE_CAPABILITY_CHANGED     = 102;
+@@ -94,12 +95,15 @@ public class SimultaneousCallingTracker {
          mHandler = new ConfigManagerHandler();
          mPhoneConfigurationManager = PhoneConfigurationManager.getInstance();
          mPhoneConfigurationManager.addListener(mPhoneConfigurationManagerListener);
@@ -1590,7 +1611,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..7fe1d3d645f5ee112ba147d0f6c6e93a
      }
  
      /**
-@@ -121,7 +124,7 @@ public class SimultaneousCallingTracker {
+@@ -121,7 +125,7 @@ public class SimultaneousCallingTracker {
          public void handleMessage(Message msg) {
              Log.v(LOG_TAG, "Received EVENT " + msg.what);
              switch (msg.what) {
@@ -1599,7 +1620,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..7fe1d3d645f5ee112ba147d0f6c6e93a
                      checkSimultaneousCallingDeviceCapability();
                  }
                  case EVENT_SUBSCRIPTION_CHANGED -> {
-@@ -138,7 +141,7 @@ public class SimultaneousCallingTracker {
+@@ -138,7 +142,7 @@ public class SimultaneousCallingTracker {
                          handleSimultaneousCallingSupportChanged();
                      }
                  }
@@ -1608,7 +1629,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..7fe1d3d645f5ee112ba147d0f6c6e93a
                      updateSimultaneousCallSupportMap();
                  }
                  default -> Log.i(LOG_TAG, "Received unknown event: " + msg.what);
-@@ -221,10 +224,20 @@ public class SimultaneousCallingTracker {
+@@ -221,10 +225,20 @@ public class SimultaneousCallingTracker {
              };
  
      private void checkSimultaneousCallingDeviceCapability() {
@@ -1632,19 +1653,170 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..7fe1d3d645f5ee112ba147d0f6c6e93a
          }
      }
  
-@@ -478,7 +491,11 @@ public class SimultaneousCallingTracker {
+@@ -238,21 +252,7 @@ public class SimultaneousCallingTracker {
+             Log.v(LOG_TAG, "Device is not simultaneous calling capable");
+             return Collections.emptySet();
+         }
+-        for (int phoneId : mSimultaneousCallPhoneSupportMap.keySet()) {
+-            if (PhoneFactory.getPhone(phoneId).getSubId() == subId) {
+-                Set<Integer> subIdsSupportingSimultaneousCalling = new HashSet<>();
+-                for (Phone phone : mSimultaneousCallPhoneSupportMap.get(phoneId)) {
+-                    subIdsSupportingSimultaneousCalling.add(phone.getSubId());
+-                }
+-                Log.d(LOG_TAG, "getSlotsSupportingSimultaneousCalling for subId=" + subId +
+-                        "; subIdsSupportingSimultaneousCalling=[" +
+-                        getStringFromSet(subIdsSupportingSimultaneousCalling) + "].");
+-                return subIdsSupportingSimultaneousCalling;
+-            }
+-        }
+-        Log.e(LOG_TAG, "getSlotsSupportingSimultaneousCalling: Subscription ID not found in"
+-                + " the map of voice capable phones.");
+-        return Collections.emptySet();
++        return getCurrentSubscriptionPairs().getOrDefault(subId, Collections.emptySet());
+     }
  
-             // Notify listeners that simultaneous calling support has changed:
-             for (Listener l : mListeners) {
--                l.onSimultaneousCallingSupportChanged(simultaneousCallSubscriptionIdMap);
-+                try {
-+                    l.onSimultaneousCallingSupportChanged(simultaneousCallSubscriptionIdMap);
-+                } catch (RuntimeException e) {
-+                    Log.w(LOG_TAG, "Failed to update a simultaneous calling listener: " + e);
-+                }
+     private void updatePhoneMapAndSimultaneousCallSupportMap() {
+@@ -298,7 +298,7 @@ public class SimultaneousCallingTracker {
+         unregisterForImsRegistrationChanges(mVoiceCapablePhoneMap);
+ 
+         // In Single-SIM mode, simultaneous calling is not supported at all:
+-        mSimultaneousCallPhoneSupportMap.clear();
++        mSimultaneousCallPhoneSupportMap = Collections.emptyMap();
+         mVoiceCapablePhoneMap.clear();
+     }
+ 
+@@ -351,11 +351,13 @@ public class SimultaneousCallingTracker {
+         // Generate a map of phone slots that corresponds to valid and voice capable subscriptions:
+         Phone[] allPhones = PhoneFactory.getPhones();
+         for (Phone phone : allPhones) {
++            if (phone == null) continue;
+             int subId = phone.getSubId();
++            if (!SubscriptionManager.isUsableSubIdValue(subId)) continue;
+             SubscriptionInfo subInfo =
+                     SubscriptionManagerService.getInstance().getSubscriptionInfo(subId);
+ 
+-            if (subId > SubscriptionManager.INVALID_SUBSCRIPTION_ID && subInfo != null
++            if (subInfo != null
+                     && subInfo.getServiceCapabilities()
+                             .contains(SubscriptionManager.SERVICE_CAPABILITY_VOICE)) {
+                 Log.v(LOG_TAG, "generateVoiceCapablePhoneMapBasedOnUserAssociation: adding "
+@@ -380,13 +382,13 @@ public class SimultaneousCallingTracker {
+         return userAssociationPhoneMap;
+     }
+ 
+-    private Map<Integer, Set<Phone>> generateSimultaneousCallSupportMap(
++    private Map<Phone, Set<Phone>> generateSimultaneousCallSupportMap(
+             Map<Phone, Set<Phone>> phoneMap) {
+-        Map<Integer, Set<Phone>> simultaneousCallSubSupportMap = new HashMap<>(3);
++        Map<Phone, Set<Phone>> simultaneousCallSubSupportMap = new HashMap<>(3);
+ 
+         // Initially populate simultaneousCallSubSupportMap based on the passed in phoneMap:
+         for (Phone phone : phoneMap.keySet()) {
+-            simultaneousCallSubSupportMap.put(phone.getPhoneId(),
++            simultaneousCallSubSupportMap.put(phone,
+                     new HashSet<>(phoneMap.get(phone)));
+         }
+ 
+@@ -404,20 +406,20 @@ public class SimultaneousCallingTracker {
+                     for (Phone phone2 : phoneMap.keySet()) {
+                         if (phone.getPhoneId() == phone2.getPhoneId()) { continue; }
+                         if (!phonesSupportSimultaneousCallingViaCellularOrWlan(phone, phone2)) {
+-                            simultaneousCallSubSupportMap.get(phone.getPhoneId()).remove(phone2);
++                            simultaneousCallSubSupportMap.get(phone).remove(phone2);
+                         }
+                     }
+                 } else {
+                     // IMS is registered, vDSDA is disabled, but IMS is not DSDA capable so
+                     // clear the map for this phone:
+-                    simultaneousCallSubSupportMap.get(phone.getPhoneId()).clear();
++                    simultaneousCallSubSupportMap.get(phone).clear();
+                 }
+             } else {
+                 // Check if this phone supports simultaneous cellular calling with other phones:
+                 for (Phone phone2 : phoneMap.keySet()) {
+                     if (phone.getPhoneId() == phone2.getPhoneId()) { continue; }
+                     if (!phonesSupportSimultaneousCallingViaCellularOrWlan(phone, phone2)) {
+-                        simultaneousCallSubSupportMap.get(phone.getPhoneId()).remove(phone2);
++                        simultaneousCallSubSupportMap.get(phone).remove(phone2);
+                     }
+                 }
              }
-         } catch (Exception e) {
-             Log.w(LOG_TAG, "handleSimultaneousCallingSupportChanged: Exception = " + e);
+@@ -455,33 +457,37 @@ public class SimultaneousCallingTracker {
+                 phonesSupportCellularSimultaneousCalling(phone1, phone2);
+     }
+ 
+-    private void handleSimultaneousCallingSupportChanged() {
+-        try {
+-            Log.v(LOG_TAG, "handleSimultaneousCallingSupportChanged");
+-            // Convert mSimultaneousCallPhoneSupportMap to a map of each subId to a set of the
+-            // subIds it supports simultaneous calling with:
+-            Map<Integer, Set<Integer>> simultaneousCallSubscriptionIdMap = new HashMap<>();
+-            for (Integer phoneId : mSimultaneousCallPhoneSupportMap.keySet()) {
+-                Phone phone = PhoneFactory.getPhone(phoneId);
+-                if (phone == null) {
+-                    Log.wtf(LOG_TAG, "handleSimultaneousCallingSupportChanged: phoneId=" +
+-                            phoneId + " not found.");
+-                    return;
+-                }
+-                int subId = phone.getSubId();
+-                Set<Integer> supportedSubscriptionIds = new HashSet<>(3);
+-                for (Phone p : mSimultaneousCallPhoneSupportMap.get(phoneId)) {
+-                    supportedSubscriptionIds.add(p.getSubId());
++    // A slot can be removed or reused between a modem update and a Telecom query.
++    private static int currentSubId(Phone phone) {
++        return PhoneFactory.getPhone(phone.getPhoneId()) == phone
++                ? phone.getSubId() : SubscriptionManager.INVALID_SUBSCRIPTION_ID;
++    }
++
++    private Map<Integer, Set<Integer>> getCurrentSubscriptionPairs() {
++        Map<Integer, Set<Integer>> result = new HashMap<>();
++        for (Map.Entry<Phone, Set<Phone>> entry : mSimultaneousCallPhoneSupportMap.entrySet()) {
++            int subId = currentSubId(entry.getKey());
++            if (!SubscriptionManager.isUsableSubIdValue(subId)) continue;
++            Set<Integer> peers = new HashSet<>(3);
++            for (Phone phone : entry.getValue()) {
++                int peer = currentSubId(phone);
++                if (peer != subId && SubscriptionManager.isUsableSubIdValue(peer)) {
++                    peers.add(peer);
+                 }
+-                simultaneousCallSubscriptionIdMap.put(subId, supportedSubscriptionIds);
+             }
++            result.put(subId, peers);
++        }
++        return result;
++    }
+ 
+-            // Notify listeners that simultaneous calling support has changed:
+-            for (Listener l : mListeners) {
+-                l.onSimultaneousCallingSupportChanged(simultaneousCallSubscriptionIdMap);
++    private void handleSimultaneousCallingSupportChanged() {
++        Map<Integer, Set<Integer>> pairs = getCurrentSubscriptionPairs();
++        for (Listener listener : mListeners) {
++            try {
++                listener.onSimultaneousCallingSupportChanged(pairs);
++            } catch (RuntimeException e) {
++                Log.w(LOG_TAG, "Failed to update a simultaneous calling listener: " + e);
+             }
+-        } catch (Exception e) {
+-            Log.w(LOG_TAG, "handleSimultaneousCallingSupportChanged: Exception = " + e);
+         }
+     }
+ 
+@@ -495,11 +501,11 @@ public class SimultaneousCallingTracker {
+         return AccessNetworkConstants.TRANSPORT_TYPE_INVALID;
+     }
+ 
+-    private String getStringFromMap(Map<Integer, Set<Phone>> phoneMap) {
++    private String getStringFromMap(Map<Phone, Set<Phone>> phoneMap) {
+         StringBuilder sb = new StringBuilder();
+-        for (Map.Entry<Integer, Set<Phone>> entry : phoneMap.entrySet()) {
++        for (Map.Entry<Phone, Set<Phone>> entry : phoneMap.entrySet()) {
+             sb.append("Phone ID=");
+-            sb.append(entry.getKey());
++            sb.append(entry.getKey().getPhoneId());
+             sb.append(" - Simultaneous calling compatible phone IDs=[");
+             sb.append(entry.getValue().stream().map(Phone::getPhoneId).map(String::valueOf)
+                     .collect(Collectors.joining(", ")));
 diff --git a/src/java/com/android/internal/telephony/data/CellularDataService.java b/src/java/com/android/internal/telephony/data/CellularDataService.java
 index ee359b03d9dd69db6217a2ea10c97a7191ceff95..495a94ac0e4b071b5ec316c41a142198aa7858e3 100644
 --- a/src/java/com/android/internal/telephony/data/CellularDataService.java
@@ -8733,10 +8905,10 @@ index c668481eafa453fabac17929bcd7e353b4137cb2..074c3b0b6056443b506aa4ab7958637a
      public void registerForInCallVoicePrivacyOn(Handler h, int what, Object obj) {
  
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
-index a5f35794324ac3f421c8a5aee764e58aa8c5726c..066f72067ff95d8ff5002b3699b524783368621d 100644
+index a5f35794324ac3f421c8a5aee764e58aa8c5726c..20943fdf1f03980c3284802d4978c663ae3850e4 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
-@@ -212,6 +212,40 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
+@@ -212,6 +212,58 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
          processAllMessages();
      }
  
@@ -8750,6 +8922,24 @@ index a5f35794324ac3f421c8a5aee764e58aa8c5726c..066f72067ff95d8ff5002b3699b52478
 +        mSct.addListener(map -> received.add(map.get(10)));
 +        setAndVerifySlotsSupportingSimultaneousCellularCalling(Arrays.asList(0, 1));
 +        assertEquals(List.of(Set.of(110)), received);
++    }
++
++    @Test
++    @SmallTest
++    public void testReplacedPhoneAndTransientDuplicateSubscriptionCannotFormPair() throws Exception {
++        init(2);
++        setAndVerifyStaticCapability(STATIC_DSDA_CAPABILITY);
++        setAndVerifySlotsSupportingSimultaneousCellularCalling(Arrays.asList(0, 1));
++        updateSubId(mPhone1, 10);
++        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(10).isEmpty());
++        updateSubId(mPhone1, 11);
++        assertEquals(Set.of(11), mSct.getSubIdsSupportingSimultaneousCalling(10));
++
++        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
++        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(10).isEmpty());
++        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(12).isEmpty());
++        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone});
++        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(11).isEmpty());
 +    }
 +
 +    @Test
