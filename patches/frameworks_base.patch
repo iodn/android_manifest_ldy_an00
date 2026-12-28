@@ -13863,7 +13863,7 @@ index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..41a4fa5d4faede87f9a1919f6f68aa9b
                              serviceProvider.close();
                          }
 diff --git a/telephony/java/android/telephony/data/QualifiedNetworksService.java b/telephony/java/android/telephony/data/QualifiedNetworksService.java
-index 45b5149451cd104b95b7ee22d6f2ae8220e09183..b97580bbe168b0accd339fa1c42ad2eb4b0cf1df 100644
+index 45b5149451cd104b95b7ee22d6f2ae8220e09183..f84792d455f685aa7dd89eac623a0b42778b4485 100644
 --- a/telephony/java/android/telephony/data/QualifiedNetworksService.java
 +++ b/telephony/java/android/telephony/data/QualifiedNetworksService.java
 @@ -380,7 +380,7 @@ public abstract class QualifiedNetworksService extends Service {
@@ -13875,6 +13875,16 @@ index 45b5149451cd104b95b7ee22d6f2ae8220e09183..b97580bbe168b0accd339fa1c42ad2eb
                          if (provider != null) {
                              provider.close();
                          }
+@@ -449,7 +449,8 @@ public abstract class QualifiedNetworksService extends Service {
+     /** @hide */
+     @Override
+     public void onDestroy() {
+-        mHandlerThread.quit();
++        mHandlerThread.quitSafely();
++        super.onDestroy();
+     }
+ 
+     /**
 diff --git a/telephony/java/android/telephony/ims/ImsCallForwardInfo.java b/telephony/java/android/telephony/ims/ImsCallForwardInfo.java
 index 1c2cac27eb377c358043b2af9175dce2fa4dee2c..b40d7bc199928cbd70ff0e38bbcb2a3e8310e5eb 100644
 --- a/telephony/java/android/telephony/ims/ImsCallForwardInfo.java
