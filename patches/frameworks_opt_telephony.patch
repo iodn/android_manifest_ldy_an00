@@ -2031,7 +2031,7 @@ index a189a22ec4587fa2205906cb9cc26c293350b3a3..ccf8f5a217b0c76c5e687555c965ae5c
  
          // mobile data policy : auto data switch
 diff --git a/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java b/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
-index 395be259bfbff1d97c73e12615eba69f7bd1ee97..a64408a7987747149eb8799e2b9aea788047a107 100644
+index 395be259bfbff1d97c73e12615eba69f7bd1ee97..ba007cd16c9ce9b5f018f5ff417244f5372713f9 100644
 --- a/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
 +++ b/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
 @@ -17,6 +17,8 @@
@@ -2078,7 +2078,7 @@ index 395be259bfbff1d97c73e12615eba69f7bd1ee97..a64408a7987747149eb8799e2b9aea78
          // Skip recovery if it can cause a call to drop
          if (!isPhoneStateIdle() && getRecoveryAction() > RECOVERY_ACTION_CLEANUP) {
              logl("skip data stall recovery as there is an active call");
-@@ -977,6 +985,33 @@ public class DataStallRecoveryManager extends Handler {
+@@ -977,6 +985,34 @@ public class DataStallRecoveryManager extends Handler {
          return true;
      }
  
@@ -2087,8 +2087,10 @@ index 395be259bfbff1d97c73e12615eba69f7bd1ee97..a64408a7987747149eb8799e2b9aea78
 +     * Use the current cellular slot pair, not the number of active SIMs or IMS registrations.
 +     */
 +    static boolean isPeerCallBlockingRecovery(Phone dataPhone) {
++        PhoneConfigurationManager config = PhoneConfigurationManager.getInstance();
++        int activeModems = config.getPhoneCount();
 +        for (Phone peer : PhoneFactory.getPhones()) {
-+            if (peer.getPhoneId() == dataPhone.getPhoneId()
++            if (peer.getPhoneId() >= activeModems || peer.getPhoneId() == dataPhone.getPhoneId()
 +                    || peer.getState() == PhoneConstants.State.IDLE) continue;
 +
 +            Phone ims = peer.getImsPhone();
@@ -2100,8 +2102,7 @@ index 395be259bfbff1d97c73e12615eba69f7bd1ee97..a64408a7987747149eb8799e2b9aea78
 +                if (tech == REGISTRATION_TECH_IWLAN) continue;
 +            }
 +
-+            Set<Integer> slots = PhoneConfigurationManager.getInstance()
-+                    .getSlotsSupportingSimultaneousCellularCalls();
++            Set<Integer> slots = config.getSlotsSupportingSimultaneousCellularCalls();
 +            if (!slots.contains(dataPhone.getPhoneId()) || !slots.contains(peer.getPhoneId())) {
 +                return true;
 +            }
@@ -9231,7 +9232,7 @@ index ce838771c13de9128d27adaf4ab59e948025d811..cf7294391e9839bdf484fb34a7c9682b
      public void testUpdateDataEnabledAndNotifyOverride() throws Exception {
          // Mock another DDS phone.
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
-index 0552d2fd1949e024a4e0a92806ca98efa94e373b..0b4239ac471840baa1f273a2aa627225573fcd88 100644
+index 0552d2fd1949e024a4e0a92806ca98efa94e373b..a905fda1c1469721ba4a3daecbfa18ce271d2ec1 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
 @@ -44,7 +44,9 @@ import android.test.mock.MockContentResolver;
@@ -9244,13 +9245,14 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..0b4239ac471840baa1f273a2aa627225
  import com.android.internal.telephony.TelephonyTest;
  import com.android.internal.telephony.data.DataNetworkController.DataNetworkControllerCallback;
  import com.android.internal.telephony.data.DataSettingsManager.DataSettingsManagerCallback;
-@@ -226,6 +228,57 @@ public class DataStallRecoveryManagerTest extends TelephonyTest {
+@@ -226,6 +228,61 @@ public class DataStallRecoveryManagerTest extends TelephonyTest {
          processAllMessages();
      }
  
 +    @Test
 +    public void testPeerCallProtectsDataUntilHangup() throws Exception {
 +        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
++        doReturn(2).when(mPhoneConfigurationManager).getPhoneCount();
 +        doReturn(PhoneConstants.State.IDLE).when(mPhone).getState();
 +        doReturn(PhoneConstants.State.RINGING).when(mPhone2).getState();
 +        doReturn(Set.of()).when(mPhoneConfigurationManager)
@@ -9279,6 +9281,7 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..0b4239ac471840baa1f273a2aa627225
 +    @Test
 +    public void testCurrentCellularPairRequiredForSimultaneousCalls() throws Exception {
 +        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
++        doReturn(2).when(mPhoneConfigurationManager).getPhoneCount();
 +        doReturn(PhoneConstants.State.OFFHOOK).when(mPhone2).getState();
 +        doReturn(Set.of(0, 1)).when(mPhoneConfigurationManager)
 +                .getSlotsSupportingSimultaneousCellularCalls();
@@ -9286,6 +9289,8 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..0b4239ac471840baa1f273a2aa627225
 +        doReturn(Set.of(1)).when(mPhoneConfigurationManager)
 +                .getSlotsSupportingSimultaneousCellularCalls();
 +        assertThat(DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)).isTrue();
++        doReturn(1).when(mPhoneConfigurationManager).getPhoneCount();
++        assertThat(DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)).isFalse();
 +    }
 +
 +    @Test
