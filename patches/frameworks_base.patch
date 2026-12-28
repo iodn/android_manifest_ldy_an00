@@ -13820,9 +13820,29 @@ index ce7ae67f7508013c34f73144613525f70d79cbe7..1edffb038256bdd4c6d3a730d16a9844
                  try {
                      callback.onOperationComplete(USB_OPERATION_ERROR_INTERNAL);
 diff --git a/telephony/java/android/telephony/NetworkService.java b/telephony/java/android/telephony/NetworkService.java
-index dfbc4d936458db63a098a2e3b72291029bb2c157..ab698e4ecb0d8c64445c191112294bad405dcb9e 100644
+index dfbc4d936458db63a098a2e3b72291029bb2c157..d1c8e2bb7e9b0b1bb1b3bfe4220adcff3f756e24 100644
 --- a/telephony/java/android/telephony/NetworkService.java
 +++ b/telephony/java/android/telephony/NetworkService.java
+@@ -65,7 +65,6 @@ public abstract class NetworkService extends Service {
+     private static final int NETWORK_SERVICE_GET_REGISTRATION_INFO                           = 4;
+     private static final int NETWORK_SERVICE_REGISTER_FOR_INFO_CHANGE                        = 5;
+     private static final int NETWORK_SERVICE_UNREGISTER_FOR_INFO_CHANGE                      = 6;
+-    private static final int NETWORK_SERVICE_INDICATION_NETWORK_INFO_CHANGED                 = 7;
+ 
+ 
+     private final HandlerThread mHandlerThread;
+@@ -122,8 +121,9 @@ public abstract class NetworkService extends Service {
+          * Notify the system that network registration info is changed.
+          */
+         public final void notifyNetworkRegistrationInfoChanged() {
+-            mHandler.obtainMessage(NETWORK_SERVICE_INDICATION_NETWORK_INFO_CHANGED,
+-                    mSlotIndex, 0, null).sendToTarget();
++            mHandler.post(() -> {
++                if (mServiceMap.get(mSlotIndex) == this) notifyInfoChangedToCallbacks();
++            });
+         }
+ 
+         private void registerForInfoChanged(@NonNull INetworkServiceCallback callback) {
 @@ -186,7 +186,7 @@ public abstract class NetworkService extends Service {
                      break;
                  case NETWORK_SERVICE_REMOVE_ALL_NETWORK_SERVICE_PROVIDERS:
@@ -13832,6 +13852,17 @@ index dfbc4d936458db63a098a2e3b72291029bb2c157..ab698e4ecb0d8c64445c191112294bad
                          if (serviceProvider != null) {
                              serviceProvider.close();
                          }
+@@ -208,10 +208,6 @@ public abstract class NetworkService extends Service {
+                     if (serviceProvider == null) break;
+                     serviceProvider.unregisterForInfoChanged(callback);
+                     break;
+-                case NETWORK_SERVICE_INDICATION_NETWORK_INFO_CHANGED:
+-                    if (serviceProvider == null) break;
+-                    serviceProvider.notifyInfoChangedToCallbacks();
+-                    break;
+                 default:
+                     break;
+             }
 diff --git a/telephony/java/android/telephony/ServiceState.java b/telephony/java/android/telephony/ServiceState.java
 index cda465c8f298f4956ec1081f9e8ddecb08b60fa2..ce7044599b9842853b13c31a9550b5dc74e0a48e 100644
 --- a/telephony/java/android/telephony/ServiceState.java
