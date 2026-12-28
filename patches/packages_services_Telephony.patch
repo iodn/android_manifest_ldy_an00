@@ -16460,6 +16460,23 @@ index 963232938732dd5dc9955d2d88dbd6c05ec99a07..477f1480e1607b66ed056a8579f8f03a
      /** Called when dispatch fails. May be overridden to perform some operation here. */
      protected void onDispatchFailure() {
      }
+diff --git a/src/com/android/services/telephony/TelecomAccountRegistry.java b/src/com/android/services/telephony/TelecomAccountRegistry.java
+index 8ee48a43937e8afb8cbd93fb21c87a5ad515717e..f7a0ceb297e3814c66d85dcec3962fd83dac3538 100644
+--- a/src/com/android/services/telephony/TelecomAccountRegistry.java
++++ b/src/com/android/services/telephony/TelecomAccountRegistry.java
+@@ -973,9 +973,9 @@ public class TelecomAccountRegistry {
+         public void updateSimultaneousCallSubSupportMap(Map<Integer,
+                 Set<Integer>> simultaneousCallSubSupportMap) {
+             //Check if the simultaneous call support subIds for this account have changed:
+-            Set<Integer> updatedSimultaneousCallSupportSubIds = new HashSet<>(3);
+-            updatedSimultaneousCallSupportSubIds.addAll(
+-                    simultaneousCallSubSupportMap.get(mPhone.getSubId()));
++            // An inactive or replaced subscription has no entry in the new pairing map.
++            Set<Integer> updatedSimultaneousCallSupportSubIds = new HashSet<>(
++                    simultaneousCallSubSupportMap.getOrDefault(mPhone.getSubId(), Set.of()));
+             if (!updatedSimultaneousCallSupportSubIds.equals(mSimultaneousCallSupportedSubIds)) {
+                 //If necessary, update cache and re-register mAccount:
+                 mSimultaneousCallSupportedSubIds = updatedSimultaneousCallSupportSubIds;
 diff --git a/tests/host/HonorCallQosSnapshotTest.java b/tests/host/HonorCallQosSnapshotTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6e249846c2ba2692783a479c7585171dfd15865
