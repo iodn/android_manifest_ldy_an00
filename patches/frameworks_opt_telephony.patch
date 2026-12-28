@@ -374,7 +374,7 @@ index 0d068406a516f091ed34602747489315360ddfe3..d98957ccd8f8660c7797009ec6a754fd
          }
  
 diff --git a/src/java/com/android/internal/telephony/PhoneConfigurationManager.java b/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
-index 975b759442b45fa385c399bb600e85d46c358951..830af60f7b832d173152f96989cc841ec5a2a625 100644
+index 975b759442b45fa385c399bb600e85d46c358951..2bbd5b02a6af3fea168ba1297403d0699f3af742 100644
 --- a/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
 +++ b/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
 @@ -102,6 +102,7 @@ public class PhoneConfigurationManager {
@@ -400,8 +400,18 @@ index 975b759442b45fa385c399bb600e85d46c358951..830af60f7b832d173152f96989cc841e
          if (mSubIdsSupportingSimultaneousCellularCalls.equals(slotCandidates))  return;
          log("updateSimultaneousSubIdsFromPhoneIdMapping update: "
                  + mSubIdsSupportingSimultaneousCellularCalls + " -> " + slotCandidates);
-@@ -270,9 +274,9 @@ public class PhoneConfigurationManager {
-                 && getCellularStaticPhoneCapability().getMaxActiveVoiceSubscriptions() > 1;
+@@ -263,16 +267,17 @@ public class PhoneConfigurationManager {
+     private void maybeEnableCellularDSDASupport() {
+         boolean bkwdsCompatDsda = getPhoneCount() > 1
+                 && mMi.getMultiSimProperty().orElse(SSSS).equals(DSDA);
+-        boolean halSupportSimulCalling = mRadioConfig != null
++        PhoneCapability capability = getCellularStaticPhoneCapability();
++        boolean halSupportSimulCalling = capability != null && mRadioConfig != null
+                 && mRadioConfig.getRadioConfigProxy(null).getVersion().greaterOrEqual(
+                         RIL.RADIO_HAL_VERSION_2_2)
+                 && getPhoneCount() > 1
+-                && getCellularStaticPhoneCapability().getMaxActiveVoiceSubscriptions() > 1;
++                && capability.getMaxActiveVoiceSubscriptions() > 1;
          // Register for simultaneous calling support changes in the modem if the HAL supports it
          if (halSupportSimulCalling) {
 -            updateSimultaneousCallingSupport();
@@ -411,7 +421,28 @@ index 975b759442b45fa385c399bb600e85d46c358951..830af60f7b832d173152f96989cc841e
          } else if (bkwdsCompatDsda) {
              // For older devices that only declare that they support DSDA via modem config,
              // set DSDA as capable now statically.
-@@ -374,40 +378,29 @@ public class PhoneConfigurationManager {
+@@ -349,15 +354,17 @@ public class PhoneConfigurationManager {
+                     break;
+                 case EVENT_GET_PHONE_CAPABILITY_DONE:
+                     ar = (AsyncResult) msg.obj;
+-                    if (ar != null && ar.exception == null) {
+-                        setStaticPhoneCapability((PhoneCapability) ar.result);
++                    if (ar != null && ar.exception == null
++                            && ar.result instanceof PhoneCapability capability) {
++                        setStaticPhoneCapability(capability);
+                         notifyCapabilityChanged();
+                         for (Listener l : mListeners) {
+                             l.onPhoneCapabilityChanged();
+                         }
+                         maybeEnableCellularDSDASupport();
+                     } else {
+-                        log(msg.what + " failure. Not getting phone capability." + ar.exception);
++                        loge("No valid phone capability response: "
++                                + (ar == null ? "missing result" : ar.exception));
+                     }
+                     break;
+                 case EVENT_DEVICE_CONFIG_CHANGED:
+@@ -374,40 +381,29 @@ public class PhoneConfigurationManager {
                      break;
                  case EVENT_SIMULTANEOUS_CALLING_SUPPORT_CHANGED:
                  case EVENT_GET_SIMULTANEOUS_CALLING_SUPPORT_DONE:
@@ -468,7 +499,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..830af60f7b832d173152f96989cc841e
                      }
                      updateSimultaneousSubIdsFromPhoneIdMappingAndNotify();
                      notifySimultaneousCellularCallingSlotsChanged();
-@@ -534,7 +527,8 @@ public class PhoneConfigurationManager {
+@@ -534,7 +530,8 @@ public class PhoneConfigurationManager {
          log("updateSimultaneousCallingSupport: sending the request for "
                  + "getting the list of logical slots supporting simultaneous cellular calling");
          Message callback = Message.obtain(
@@ -478,7 +509,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..830af60f7b832d173152f96989cc841e
          mRadioConfig.updateSimultaneousCallingSupport(callback);
          log("updateSimultaneousCallingSupport: "
                  + "mSlotsSupportingSimultaneousCellularCalls = " +
-@@ -703,6 +697,7 @@ public class PhoneConfigurationManager {
+@@ -703,6 +700,7 @@ public class PhoneConfigurationManager {
                  maybeEnableCellularDSDASupport();
              } else {
                  // The number of active modems is 0 or 1, disable cellular DSDA:
@@ -8430,13 +8461,29 @@ index 0000000000000000000000000000000000000000..e0a43edcc7b85bc6489c8e839b4b49fb
 +if __name__ == "__main__":
 +    main()
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
-index e60c1f155f5e449abb40218618a2a03026632522..150a8264fd7be1caf80e74e0745f3658646a8270 100644
+index e60c1f155f5e449abb40218618a2a03026632522..45d6928879d9206cf3f9694afdc392bc401c1450 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
-@@ -306,6 +306,59 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -306,6 +306,75 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          assertEquals(Collections.emptySet(), cachedSimultaneousCallingSlots[0]);
      }
  
++    @Test
++    @SmallTest
++    public void testEmptyCapabilityReplyKeepsThePreviousCapability() throws Exception {
++        mPhones = new Phone[]{mPhone, mPhone1};
++        replaceInstance(PhoneFactory.class, "sPhones", null, mPhones);
++        init(2);
++        mPcm.setStaticPhoneCapability(STATIC_DSDA_CAPABILITY);
++        mPcm.updateRadioCapability();
++        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
++        verify(mMockRadioConfig).getPhoneCapability(captor.capture());
++        AsyncResult.forMessage(captor.getValue(), null, null);
++        captor.getValue().sendToTarget();
++        processAllMessages();
++        assertEquals(STATIC_DSDA_CAPABILITY, mPcm.getStaticPhoneCapability());
++    }
++
 +    @Test
 +    @SmallTest
 +    public void testInvalidCallingSlotListClearsPreviousPair() throws Exception {
@@ -8493,7 +8540,7 @@ index e60c1f155f5e449abb40218618a2a03026632522..150a8264fd7be1caf80e74e0745f3658
      @Test
      @SmallTest
      public void testSimultaneousCallingSubIdMappingChanges() throws Exception {
-@@ -345,6 +398,19 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -345,6 +414,19 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          verify(mMockRegistryManager).notifySimultaneousCellularCallingSubscriptionsChanged(
                  eq(expectedSubIds));
  
@@ -8513,7 +8560,7 @@ index e60c1f155f5e449abb40218618a2a03026632522..150a8264fd7be1caf80e74e0745f3658
          // Change sub ID mapping
          final int phone1SubIdV2 = 4;
          expectedSubIds.clear();
-@@ -353,7 +419,7 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -353,7 +435,7 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          doReturn(phone1SubIdV2).when(mPhone1).getSubId();
          cBCaptor.getValue().onSubscriptionsChanged();
          processAllMessages();
