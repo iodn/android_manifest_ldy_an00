@@ -236,15 +236,15 @@
     },
     {
       "path": "packages/services/Telephony",
-      "revision": "4f20201e5e77bab475a4a0b5c2ed8a0282cc6101",
-      "tree": "17893fef57081c09a4109e0bf16deb99e1c59ce0",
+      "revision": "1b66d397037ce60f63711425e76b42c320c86067",
+      "tree": "cc5a54d1d2d24d30df1c16146811a50c0f1c26f2",
       "base_revision": "ba9e999ccc7b9d710ec8e887d201688e99521684",
       "patch": "patches/packages_services_Telephony.patch",
-      "patch_sha256": "2ce47a1671d1edb27f5731107a34583e172e8fd6b3eefad14e750740bc423d49",
+      "patch_sha256": "aa4cace393b3cf840a2291b83dfabb64ce274d3dcb2cfc94c6cd26695117af14",
       "patch_tree_verified": true,
       "remote_url": "https://github.com/LineageOS/android_packages_services_Telephony",
-      "target_snapshot_revision": "4f20201e5e77bab475a4a0b5c2ed8a0282cc6101",
-      "target_snapshot_tree": "17893fef57081c09a4109e0bf16deb99e1c59ce0"
+      "target_snapshot_revision": "1b66d397037ce60f63711425e76b42c320c86067",
+      "target_snapshot_tree": "cc5a54d1d2d24d30df1c16146811a50c0f1c26f2"
     },
     {
       "path": "prebuilts/openeuicc-deps",

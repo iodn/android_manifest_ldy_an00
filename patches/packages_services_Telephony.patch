@@ -25944,6 +25944,19 @@ index 0000000000000000000000000000000000000000..9ad80db9666e6b4b9637e40bde8090ff
 @@ -0,0 +1,2 @@
 +/* Copyright (C) 2026 The LineageOS Project. SPDX-License-Identifier: Apache-2.0 */
 +package android.telephony;public class TelephonyManager{public @interface DataEnabledReason{}public static final int DATA_ENABLED_REASON_USER=0,DATA_ENABLED_REASON_POLICY=1,DATA_ENABLED_REASON_CARRIER=2;}
+diff --git a/tests/host/managed-data-fixtures/android/util/Log.java b/tests/host/managed-data-fixtures/android/util/Log.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..81c9d2c1f45e689f786e4a14220110dea89d2d59
+--- /dev/null
++++ b/tests/host/managed-data-fixtures/android/util/Log.java
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: Apache-2.0
++package android.util;
++
++public final class Log {
++    public static int i(String tag, String message) { return 0; }
++    public static int w(String tag, String message) { return 0; }
++}
 diff --git a/tests/host/managed-data-fixtures/com/android/internal/telephony/Phone.java b/tests/host/managed-data-fixtures/com/android/internal/telephony/Phone.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..8b17ea87b4a2f07a101733469bc98609dd96d131
@@ -28758,7 +28771,7 @@ index 0000000000000000000000000000000000000000..88822c8b821e5bb4d0e3a38acc515530
 + subprocess.run([os.environ.get('MTK_ASSIST_JAVA','java'),'-cp',tmp,'com.android.internal.telephony.honor.HonorOverseasVonrPolicyTest',str(asset),str(normality)],check=True)
 diff --git a/tests/host/run-primary-admission-tests.sh b/tests/host/run-primary-admission-tests.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..c73a05fc42c0520c138577b570665a38eb98aa81
+index 0000000000000000000000000000000000000000..f821c9357d7d6a99c4304e1ee3cdbd5852aa6721
 --- /dev/null
 +++ b/tests/host/run-primary-admission-tests.sh
 @@ -0,0 +1,11 @@
@@ -28768,7 +28781,7 @@ index 0000000000000000000000000000000000000000..c73a05fc42c0520c138577b570665a38
 +output="$(mktemp -d)"
 +trap 'rm -rf "$output"' EXIT
 +sources=(HonorPrimaryDataPreference HonorPrimaryDataSelection LpaOperationLease SepMuxJournal SharedSlotRouteTrial EuiccReadiness MtkSimTypeQuery LpaRecoveryFence SepMuxTrial SepMuxAdmission RecoverySimPower PhysicalSimEvidence SepMuxRouteAdoption LpaLeaseServiceLifetime)
-+files=()
++files=("$project/tests/host/managed-data-fixtures/android/util/Log.java")
 +for source in "${sources[@]}"; do files+=("$project/src/com/android/internal/telephony/honor/$source.java"); done
 +mapfile -t fixtures < <(find "$project/tests/host/primary-admission-fixtures" -type f -name '*.java')
 +"${MTK_ASSIST_JAVAC:-javac}" --release 17 -d "$output" "${files[@]}" "${fixtures[@]}" "$project/tests/host/com/android/internal/telephony/honor/PrimaryAdmissionWakeupTest.java"
