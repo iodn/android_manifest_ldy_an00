@@ -13881,10 +13881,103 @@ index cda465c8f298f4956ec1081f9e8ddecb08b60fa2..ce7044599b9842853b13c31a9550b5dc
      public static boolean isPsOnlyTech(int radioTechnology) {
          return radioTechnology == RIL_RADIO_TECHNOLOGY_LTE
 diff --git a/telephony/java/android/telephony/data/DataService.java b/telephony/java/android/telephony/data/DataService.java
-index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..c9e74d371b89da25fb58bdbdff714ca52bdc8fa5 100644
+index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..398ccd11910b69a99319d1bebb9b624f3360eb82 100644
 --- a/telephony/java/android/telephony/data/DataService.java
 +++ b/telephony/java/android/telephony/data/DataService.java
-@@ -764,6 +764,7 @@ public abstract class DataService extends Service {
+@@ -491,8 +491,8 @@ public abstract class DataService extends Service {
+             synchronized (mDataCallListChangedCallbacks) {
+                 for (IDataServiceCallback callback : mDataCallListChangedCallbacks) {
+                     mHandler.obtainMessage(DATA_SERVICE_INDICATION_DATA_CALL_LIST_CHANGED,
+-                            mSlotIndex, 0, new DataCallListChangedIndication(dataCallList,
+-                                    callback)).sendToTarget();
++                            mSlotIndex, 0, new DataCallListChangedIndication(this,
++                                    dataCallList, callback)).sendToTarget();
+                 }
+             }
+         }
+@@ -510,8 +510,8 @@ public abstract class DataService extends Service {
+                 for (IDataServiceCallback callback : mDataCallListChangedCallbacks) {
+                     mHandler.obtainMessage(
+                             DATA_SERVICE_INDICATION_DATA_CALL_LIST_UPDATED,
+-                            mSlotIndex, 0, new DataCallListUpdatedIndication(dataCallList,
+-                                    callback)).sendToTarget();
++                            mSlotIndex, 0, new DataCallListUpdatedIndication(this,
++                                    dataCallList, callback)).sendToTarget();
+                 }
+             }
+         }
+@@ -525,8 +525,8 @@ public abstract class DataService extends Service {
+             synchronized (mApnUnthrottledCallbacks) {
+                 for (IDataServiceCallback callback : mApnUnthrottledCallbacks) {
+                     mHandler.obtainMessage(DATA_SERVICE_INDICATION_APN_UNTHROTTLED,
+-                            mSlotIndex, 0, new ApnUnthrottledIndication(apn,
+-                                    callback)).sendToTarget();
++                            mSlotIndex, 0, new ApnUnthrottledIndication(this,
++                                    apn, callback)).sendToTarget();
+                 }
+             }
+         }
+@@ -540,8 +540,8 @@ public abstract class DataService extends Service {
+             synchronized (mApnUnthrottledCallbacks) {
+                 for (IDataServiceCallback callback : mApnUnthrottledCallbacks) {
+                     mHandler.obtainMessage(DATA_SERVICE_INDICATION_APN_UNTHROTTLED,
+-                            mSlotIndex, 0, new ApnUnthrottledIndication(dataProfile,
+-                                    callback)).sendToTarget();
++                            mSlotIndex, 0, new ApnUnthrottledIndication(this,
++                                    dataProfile, callback)).sendToTarget();
+                 }
+             }
+         }
+@@ -659,9 +659,11 @@ public abstract class DataService extends Service {
+ 
+     private static final class DataCallListChangedIndication {
+         public final List<DataCallResponse> dataCallList;
++        public final DataServiceProvider owner;
+         public final IDataServiceCallback callback;
+-        DataCallListChangedIndication(List<DataCallResponse> dataCallList,
+-                                      IDataServiceCallback callback) {
++        DataCallListChangedIndication(DataServiceProvider owner,
++                List<DataCallResponse> dataCallList, IDataServiceCallback callback) {
++            this.owner = owner;
+             this.dataCallList = dataCallList;
+             this.callback = callback;
+         }
+@@ -669,9 +671,11 @@ public abstract class DataService extends Service {
+ 
+     private static final class DataCallListUpdatedIndication {
+         public final List<DataCallResponse> dataCallList;
++        public final DataServiceProvider owner;
+         public final IDataServiceCallback callback;
+-        DataCallListUpdatedIndication(List<DataCallResponse> dataCallList,
+-                IDataServiceCallback callback) {
++        DataCallListUpdatedIndication(DataServiceProvider owner,
++                List<DataCallResponse> dataCallList, IDataServiceCallback callback) {
++            this.owner = owner;
+             this.dataCallList = dataCallList;
+             this.callback = callback;
+         }
+@@ -680,14 +684,18 @@ public abstract class DataService extends Service {
+     private static final class ApnUnthrottledIndication {
+         public final DataProfile dataProfile;
+         public final String apn;
++        public final DataServiceProvider owner;
+         public final IDataServiceCallback callback;
+-        ApnUnthrottledIndication(String apn,
++        ApnUnthrottledIndication(DataServiceProvider owner, String apn,
+                 IDataServiceCallback callback) {
++            this.owner = owner;
+             this.dataProfile = null;
+             this.apn = apn;
+             this.callback = callback;
+         }
+-        ApnUnthrottledIndication(DataProfile dataProfile, IDataServiceCallback callback) {
++        ApnUnthrottledIndication(DataServiceProvider owner, DataProfile dataProfile,
++                IDataServiceCallback callback) {
++            this.owner = owner;
+             this.dataProfile = dataProfile;
+             this.apn = null;
+             this.callback = callback;
+@@ -764,6 +772,7 @@ public abstract class DataService extends Service {
  
              switch (message.what) {
                  case DATA_SERVICE_CREATE_DATA_SERVICE_PROVIDER:
@@ -13892,7 +13985,7 @@ index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..c9e74d371b89da25fb58bdbdff714ca5
                      serviceProvider = onCreateDataServiceProvider(message.arg1);
                      if (serviceProvider != null) {
                          mServiceMap.put(slotIndex, serviceProvider);
-@@ -777,7 +778,7 @@ public abstract class DataService extends Service {
+@@ -777,7 +786,7 @@ public abstract class DataService extends Service {
                      break;
                  case DATA_SERVICE_REMOVE_ALL_DATA_SERVICE_PROVIDERS:
                      for (int i = 0; i < mServiceMap.size(); i++) {
@@ -13901,6 +13994,36 @@ index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..c9e74d371b89da25fb58bdbdff714ca5
                          if (serviceProvider != null) {
                              serviceProvider.close();
                          }
+@@ -847,6 +856,9 @@ public abstract class DataService extends Service {
+                     if (serviceProvider == null) break;
+                     DataCallListChangedIndication indication =
+                             (DataCallListChangedIndication) message.obj;
++                    if (serviceProvider != indication.owner
++                            || !serviceProvider.mDataCallListChangedCallbacks.contains(
++                                    indication.callback)) break;
+                     try {
+                         indication.callback.onDataCallListChanged(indication.dataCallList);
+                     } catch (RemoteException e) {
+@@ -857,6 +869,9 @@ public abstract class DataService extends Service {
+                     if (serviceProvider == null) break;
+                     DataCallListUpdatedIndication dataCallListUpdatedIndication =
+                             (DataCallListUpdatedIndication) message.obj;
++                    if (serviceProvider != dataCallListUpdatedIndication.owner
++                            || !serviceProvider.mDataCallListChangedCallbacks.contains(
++                                    dataCallListUpdatedIndication.callback)) break;
+                     try {
+                         dataCallListUpdatedIndication.callback.onDataCallListUpdated(
+                                 dataCallListUpdatedIndication.dataCallList
+@@ -892,6 +907,9 @@ public abstract class DataService extends Service {
+                     if (serviceProvider == null) break;
+                     ApnUnthrottledIndication apnUnthrottledIndication =
+                             (ApnUnthrottledIndication) message.obj;
++                    if (serviceProvider != apnUnthrottledIndication.owner
++                            || !serviceProvider.mApnUnthrottledCallbacks.contains(
++                                    apnUnthrottledIndication.callback)) break;
+                     try {
+                         if (apnUnthrottledIndication.dataProfile != null) {
+                             apnUnthrottledIndication.callback
 diff --git a/telephony/java/android/telephony/data/QualifiedNetworksService.java b/telephony/java/android/telephony/data/QualifiedNetworksService.java
 index 45b5149451cd104b95b7ee22d6f2ae8220e09183..3061d7e4dfdbc747c0c3c6f59a3ec3ef76173da2 100644
 --- a/telephony/java/android/telephony/data/QualifiedNetworksService.java
