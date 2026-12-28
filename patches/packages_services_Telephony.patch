@@ -23,7 +23,7 @@ index a343e32a35376ace0fe91bcb0b61d7543609e7c0..8a2eb389070a80ba5caa3588102c235c
 +    aidl: { local_include_dirs: ["honor-lpa-lease/aidl"] },
 +}
 diff --git a/AndroidManifest.xml b/AndroidManifest.xml
-index 530c4008620a731cdd412fb298d2bd8552e6b329..f9a2e706e529608280c017e9e53791c93ed858db 100644
+index 530c4008620a731cdd412fb298d2bd8552e6b329..19610178593f855841e96892c377dd23b5d9b225 100644
 --- a/AndroidManifest.xml
 +++ b/AndroidManifest.xml
 @@ -27,6 +27,9 @@
@@ -61,7 +61,17 @@ index 530c4008620a731cdd412fb298d2bd8552e6b329..f9a2e706e529608280c017e9e53791c9
  
          <provider android:name="IccProvider"
                  android:authorities="icc"
-@@ -693,5 +707,11 @@
+@@ -654,6 +668,9 @@
+                 <action android:name="android.telephony.data.DataService" />
+             </intent-filter>
+         </service>
++        <service android:name="com.android.internal.telephony.honor.HonorIwlanDataService"
++            android:exported="false"
++            android:permission="android.permission.BIND_TELEPHONY_DATA_SERVICE" />
+ 
+         <activity
+             android:name=".settings.RadioInfo"
+@@ -693,5 +710,11 @@
                  <action android:name="android.telephony.DomainSelectionService"/>
              </intent-filter>
          </service>
@@ -6049,6 +6059,25 @@ index 0000000000000000000000000000000000000000..1be8a4485d5343b04adc0c9ada3ecb01
 +        return report;
 +    }
 +}
+diff --git a/src/com/android/internal/telephony/honor/HonorIwlanDataService.java b/src/com/android/internal/telephony/honor/HonorIwlanDataService.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..489e4b13d02cdb2e5034141c3b32c671a2d084c6
+--- /dev/null
++++ b/src/com/android/internal/telephony/honor/HonorIwlanDataService.java
+@@ -0,0 +1,13 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.internal.telephony.honor;
++
++import com.android.internal.telephony.data.CellularDataService;
++
++/**
++ * Honor routes IWLAN calls through the slot's normal data HAL. A separate service instance
++ * keeps its providers and callbacks independent of the cellular transport for the same slot.
++ */
++public final class HonorIwlanDataService extends CellularDataService {}
 diff --git a/src/com/android/internal/telephony/honor/HonorLpaLeaseService.java b/src/com/android/internal/telephony/honor/HonorLpaLeaseService.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..3a1978b7207fdf26462a7c7e0e448417e072c44c
