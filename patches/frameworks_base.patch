@@ -13819,6 +13819,19 @@ index ce7ae67f7508013c34f73144613525f70d79cbe7..1edffb038256bdd4c6d3a730d16a9844
              if (!shouldUpdateUsbSignaling(portId, true, callerUid, isInternalRequest)) {
                  try {
                      callback.onOperationComplete(USB_OPERATION_ERROR_INTERNAL);
+diff --git a/telephony/java/android/telephony/NetworkService.java b/telephony/java/android/telephony/NetworkService.java
+index dfbc4d936458db63a098a2e3b72291029bb2c157..ab698e4ecb0d8c64445c191112294bad405dcb9e 100644
+--- a/telephony/java/android/telephony/NetworkService.java
++++ b/telephony/java/android/telephony/NetworkService.java
+@@ -186,7 +186,7 @@ public abstract class NetworkService extends Service {
+                     break;
+                 case NETWORK_SERVICE_REMOVE_ALL_NETWORK_SERVICE_PROVIDERS:
+                     for (int i = 0; i < mServiceMap.size(); i++) {
+-                        serviceProvider = mServiceMap.get(i);
++                        serviceProvider = mServiceMap.valueAt(i);
+                         if (serviceProvider != null) {
+                             serviceProvider.close();
+                         }
 diff --git a/telephony/java/android/telephony/ServiceState.java b/telephony/java/android/telephony/ServiceState.java
 index cda465c8f298f4956ec1081f9e8ddecb08b60fa2..ce7044599b9842853b13c31a9550b5dc74e0a48e 100644
 --- a/telephony/java/android/telephony/ServiceState.java
@@ -13836,6 +13849,32 @@ index cda465c8f298f4956ec1081f9e8ddecb08b60fa2..ce7044599b9842853b13c31a9550b5dc
      /** @hide */
      public static boolean isPsOnlyTech(int radioTechnology) {
          return radioTechnology == RIL_RADIO_TECHNOLOGY_LTE
+diff --git a/telephony/java/android/telephony/data/DataService.java b/telephony/java/android/telephony/data/DataService.java
+index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..41a4fa5d4faede87f9a1919f6f68aa9b3037214a 100644
+--- a/telephony/java/android/telephony/data/DataService.java
++++ b/telephony/java/android/telephony/data/DataService.java
+@@ -777,7 +777,7 @@ public abstract class DataService extends Service {
+                     break;
+                 case DATA_SERVICE_REMOVE_ALL_DATA_SERVICE_PROVIDERS:
+                     for (int i = 0; i < mServiceMap.size(); i++) {
+-                        serviceProvider = mServiceMap.get(i);
++                        serviceProvider = mServiceMap.valueAt(i);
+                         if (serviceProvider != null) {
+                             serviceProvider.close();
+                         }
+diff --git a/telephony/java/android/telephony/data/QualifiedNetworksService.java b/telephony/java/android/telephony/data/QualifiedNetworksService.java
+index 45b5149451cd104b95b7ee22d6f2ae8220e09183..b97580bbe168b0accd339fa1c42ad2eb4b0cf1df 100644
+--- a/telephony/java/android/telephony/data/QualifiedNetworksService.java
++++ b/telephony/java/android/telephony/data/QualifiedNetworksService.java
+@@ -380,7 +380,7 @@ public abstract class QualifiedNetworksService extends Service {
+ 
+                 case QNS_REMOVE_ALL_NETWORK_AVAILABILITY_PROVIDERS:
+                     for (int i = 0; i < mProviders.size(); i++) {
+-                        provider = mProviders.get(i);
++                        provider = mProviders.valueAt(i);
+                         if (provider != null) {
+                             provider.close();
+                         }
 diff --git a/telephony/java/android/telephony/ims/ImsCallForwardInfo.java b/telephony/java/android/telephony/ims/ImsCallForwardInfo.java
 index 1c2cac27eb377c358043b2af9175dce2fa4dee2c..b40d7bc199928cbd70ff0e38bbcb2a3e8310e5eb 100644
 --- a/telephony/java/android/telephony/ims/ImsCallForwardInfo.java
