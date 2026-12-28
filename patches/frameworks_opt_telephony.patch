@@ -6872,10 +6872,10 @@ index 0000000000000000000000000000000000000000..c24df542995f2988c023bd4fcfcd7962
 +print("PASS setter classification and validation ordering")
 diff --git a/tests/host/run-disposal-record-proof-tests.py b/tests/host/run-disposal-record-proof-tests.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..9735d9a8e98a727cc83aa3855d9b1c7959f44b7c
+index 0000000000000000000000000000000000000000..0d2d12749972ebc69bc3df9bba7d9cbb24b5fb16
 --- /dev/null
 +++ b/tests/host/run-disposal-record-proof-tests.py
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +#!/usr/bin/env python3
 +"""Exercise actual port dispose/cleanup/provenance bodies with actual scoped async implementation."""
 +import argparse,shutil,subprocess,tempfile
@@ -6927,6 +6927,7 @@ index 0000000000000000000000000000000000000000..9735d9a8e98a727cc83aa3855d9b1c79
 + final Guard mCloseGuard=new Guard();
 + int physicalSlot=1,portIndex=0;
 + private HonorIccidEpoch mHonorIccidEpoch;
++ private HonorIccidEpoch mHonorAppRefreshEpoch;
 +""" + additions)
 +    fields="private UiccProfile mHonorRegisteredProfile;private long mHonorRegisteredEpoch;private HonorRecordDisposal mHonorDisposal;"
 +    text=text.replace("class OpenLogicalChannelRecord implements IBinder.DeathRecipient{",
