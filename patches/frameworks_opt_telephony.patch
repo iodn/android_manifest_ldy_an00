@@ -9391,9 +9391,18 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..a905fda1c1469721ba4a3daecbfa18ce
      public void testRecoveryStepPDPReset() throws Exception {
          sendValidationStatusCallback(NetworkAgent.VALIDATION_STATUS_VALID);
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
-index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..0e60e13247fd109cec3145c5d883ac4c2e300541 100644
+index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..d510d46795995aa1d6cb2d0f0a14328cd018cf7d 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
+@@ -116,7 +116,7 @@ public class PhoneSwitcherTest extends TelephonyTest {
+     private CommandsInterface mCommandsInterface1;
+     private ServiceStateTracker mSST2;
+     private Phone mImsPhone;
+-    private Phone mImsPhone2;
++    private ImsPhone mImsPhone2;
+     private DataSettingsManager mDataSettingsManager2;
+     private GsmCdmaCall mActiveCall;
+     private GsmCdmaCall mHoldingCall;
 @@ -725,30 +725,55 @@ public class PhoneSwitcherTest extends TelephonyTest {
          assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
      }
