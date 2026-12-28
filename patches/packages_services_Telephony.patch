@@ -9360,10 +9360,10 @@ index 0000000000000000000000000000000000000000..5d21c51cc123522c3da8290823d3da21
 +}
 diff --git a/src/com/android/internal/telephony/honor/HonorRadioCommBroker.java b/src/com/android/internal/telephony/honor/HonorRadioCommBroker.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8daca88ad27
+index 0000000000000000000000000000000000000000..84128b6c553fc7f54771362709f184060735e50e
 --- /dev/null
 +++ b/src/com/android/internal/telephony/honor/HonorRadioCommBroker.java
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,611 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -9381,10 +9381,11 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +import java.util.concurrent.atomic.AtomicLong;
 +import java.util.concurrent.atomic.AtomicInteger;
 +import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicReference;
 +import java.util.concurrent.ConcurrentHashMap;
 +import java.util.function.Consumer;
 +
-+/** Sole Hnradio callback pair per slot. Call QoS and the shared-SIM owner are local clients. */
++/** Sole Hnradio callback pair per slot. Call QoS, IMS routing and the SIM mux are local clients. */
 +final class HonorRadioCommBroker {
 +    public enum Outcome { ACKNOWLEDGED, DEFERRED, REFUSED, UNKNOWN }
 +    public record CallResult(int slot, long requestToken, Outcome outcome) {}
@@ -9395,6 +9396,7 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +        void unavailable();
 +    }
 +    private static final String SERVICE="vendor.honor.hardware.hnradio.IRadio";
++    private static final int QUALIFIED_NETWORKS = 1501;
 +    private static final long DEADLINE=20_000;
 +    private static volatile HonorRadioCommBroker instance;
 +    private final Context context;
@@ -9427,6 +9429,7 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +        final AtomicInteger uncertainCount=new AtomicInteger();
 +        final Map<Long,Boolean> drained=new ConcurrentHashMap<>();
 +        final ArrayDeque<Long> drainOrder=new ArrayDeque<>();
++        final AtomicReference<Consumer<int[]>> qualifiedNetworks = new AtomicReference<>();
 +        volatile Endpoint endpoint;
 +        MuxConnection mux;
 +        long binding;
@@ -9471,6 +9474,13 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +        if(owner==null)throw new IllegalStateException("Broker not initialized");
 +        owner.worker.post(()->{owner.listeners.add(new Notice(handler,listener));handler.post(listener);});
 +    }
++    /** The listener receives live indications only, or null when this radio dies. */
++    static Runnable listenForQualifiedNetworks(int slotIndex, Consumer<int[]> listener) {
++        Slot slot = instance.slots[slotIndex];
++        slot.qualifiedNetworks.set(listener);
++        return () -> slot.qualifiedNetworks.compareAndSet(listener, null);
++    }
++
 +    /** Memory-only qualified epoch; zero never authorizes subscriber-sensitive notifications. */
 +    static long generation(int slot) {
 +        HonorRadioCommBroker owner=instance;
@@ -9701,9 +9711,11 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +                    throw new RemoteException("Hnradio V6 identity mismatch");
 +                binder.linkToDeath(endpoint.death,0);
 +                slot.endpoint=endpoint;
++                // An initial indication may arrive from inside setResponseFunctionsHn.
++                slot.generation.incrementAndGet();
 +                endpoint.radio.setResponseFunctionsHn(endpoint.response,endpoint.indication);
 +                if(endpoint.dead || !binder.isBinderAlive())throw new RemoteException("Hnradio registration lost");
-+                endpoint.registered=true;slot.generation.incrementAndGet();
++                endpoint.registered=true;
 +            } catch(RemoteException|RuntimeException refused) {
 +                if(slot.endpoint!=null)lost(slot.endpoint);
 +            }
@@ -9727,6 +9739,8 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +            if(mux!=null) {mux.retire();worker.post(mux.sink::unavailable);}
 +            slot.generation.incrementAndGet();
 +        }
++        Consumer<int[]> listener = slot.qualifiedNetworks.get();
++        if (listener != null) listener.accept(null);
 +        notifyListeners();
 +    }
 +    private void receive(Endpoint endpoint,RadioResponseInfo info,int message,boolean comm) {
@@ -9762,12 +9776,22 @@ index 0000000000000000000000000000000000000000..3ffeb069379d27b9613d78cc9decc8da
 +    }
 +    private void indicate(Endpoint endpoint,int type,int message,MsgPayload payload) {
 +        int[] values=payload==null || payload.nDatas==null ? null : payload.nDatas.clone();
++        Slot slot = endpoint.slot;
++        long generation = slot.generation.get();
++        Consumer<int[]> listener = slot.qualifiedNetworks.get();
 +        worker.post(()->{
 +            if(type==1) {
 +                try {endpoint.radio.responseAcknowledgement();}
 +                catch(RemoteException failure) {lost(endpoint);return;}
 +            }
-+            Slot slot=endpoint.slot;
++            if (message == QUALIFIED_NETWORKS) {
++                if ((type == 0 || type == 1) && values != null && listener != null
++                        && slot.qualifiedNetworks.get() == listener && slot.endpoint == endpoint
++                        && endpoint.healthy() && slot.generation.get() == generation) {
++                    listener.accept(values);
++                }
++                return;
++            }
 +            synchronized(slot) {
 +                MuxConnection mux=slot.mux;
 +                if(message==1002 && slot.endpoint==endpoint && endpoint.healthy()
@@ -19162,6 +19186,96 @@ index 0000000000000000000000000000000000000000..932297d340bed9f758cd49ce2f2da036
 +  System.out.println("PASS "+checks+" production shared comm serial/correlation boundary checks");
 + }
 +}
+diff --git a/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java b/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..9180612a2a905d2bafd0bc7c2189ff36a3dab0ff
+--- /dev/null
++++ b/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java
+@@ -0,0 +1,84 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.internal.telephony.honor;
++
++import android.os.Looper;
++import android.os.ServiceManager;
++
++import com.android.internal.telephony.honor.HonorRadioCommBrokerHostTest.Radio;
++import com.android.phone.PhoneGlobals;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import vendor.honor.hardware.hnradio.MsgPayload;
++
++/** Run the real broker with two independently replaceable radio endpoints. */
++public final class HonorImsRoutingHostTest {
++    private static final String RADIO = "vendor.honor.hardware.hnradio.IRadio/slot";
++
++    public static void main(String[] args) throws Exception {
++        Radio first = new Radio();
++        Radio second = new Radio();
++        ServiceManager.services.put(RADIO + 1, first);
++        ServiceManager.services.put(RADIO + 2, second);
++        HonorRadioCommBroker.initialize(PhoneGlobals.getInstance());
++        Looper.drain();
++
++        List<int[]> firstEvents = new ArrayList<>();
++        List<int[]> oldEvents = new ArrayList<>();
++        List<int[]> events = new ArrayList<>();
++        HonorRadioCommBroker.listenForQualifiedNetworks(0, firstEvents::add);
++        Runnable unregister = HonorRadioCommBroker.listenForQualifiedNetworks(1, oldEvents::add);
++
++        MsgPayload payload = new MsgPayload();
++        payload.nDatas = new int[]{0, 64, 2};
++        second.indication.unsolCommMsgInd(1, 1501, payload);
++        payload.nDatas[2] = 1;
++        Looper.drain();
++        assert oldEvents.size() == 1 && oldEvents.get(0)[2] == 2 && firstEvents.isEmpty();
++        assert second.acks == 1;
++
++        second.indication.unsolCommMsgInd(1, 1501, payload);
++        Runnable close = HonorRadioCommBroker.listenForQualifiedNetworks(1, events::add);
++        unregister.run();
++        Looper.drain();
++        assert oldEvents.size() == 1 && events.isEmpty() && second.acks == 2;
++
++        first.indication.unsolCommMsgInd(0, 1501, payload);
++        second.indication.unsolCommMsgInd(1, 1501, payload);
++        HonorRadioCommBroker.routeChanging(1);
++        Looper.drain();
++        assert firstEvents.size() == 1 && first.acks == 0;
++        assert events.isEmpty() && second.acks == 3;
++
++        second.indication.unsolCommMsgInd(1, 1002, payload);
++        second.indication.unsolCommMsgInd(1, 1501, null);
++        second.indication.unsolCommMsgInd(2, 1501, payload);
++        second.indication.unsolCommMsgInd(0, 1501, payload);
++        Looper.drain();
++        assert events.size() == 1 && events.get(0)[2] == 1 && second.acks == 5;
++
++        second.indication.unsolCommMsgInd(1, 1501, payload);
++        second.die();
++        Looper.drain();
++        assert events.size() == 2 && events.get(1) == null;
++        Radio replacement = new Radio();
++        ServiceManager.announce(RADIO + 2, replacement);
++        Looper.drain();
++        second.indication.unsolCommMsgInd(0, 1501, payload);
++        replacement.indication.unsolCommMsgInd(0, 1501, payload);
++        Looper.drain();
++        assert events.size() == 3 && firstEvents.size() == 1;
++        assert first.registrations == 1 && second.registrations == 1 && replacement.registrations == 1;
++        close.run();
++        close.run();
++        replacement.indication.unsolCommMsgInd(1, 1501, payload);
++        Looper.drain();
++        assert events.size() == 3 && replacement.acks == 1;
++        assert first.sent.isEmpty() && second.sent.isEmpty() && replacement.sent.isEmpty();
++        System.out.println("IMS radio listener tests passed");
++    }
++}
 diff --git a/tests/host/com/android/internal/telephony/honor/HonorManagedDataExcursionHostTest.java b/tests/host/com/android/internal/telephony/honor/HonorManagedDataExcursionHostTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..ba9fa74af10db4794a56156014b756006947b7c3
@@ -28072,10 +28186,10 @@ index 0000000000000000000000000000000000000000..06564ce774d414e8a3d58277e5f728b9
 + subprocess.run([os.environ.get('MTK_ASSIST_JAVA','java'),'-cp',tmp,'com.android.internal.telephony.honor.HnCallPolicyJournalTest'],check=True)
 diff --git a/tests/host/run-hnradio-broker-tests.sh b/tests/host/run-hnradio-broker-tests.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..5349b12dd31336942f57d9884b2efb0a303c8da6
+index 0000000000000000000000000000000000000000..7650b04c70ed2a77c4d54a2775a720376d202e34
 --- /dev/null
 +++ b/tests/host/run-hnradio-broker-tests.sh
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,14 @@
 +#!/bin/bash
 +set -euo pipefail
 +project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -28085,10 +28199,11 @@ index 0000000000000000000000000000000000000000..5349b12dd31336942f57d9884b2efb0a
 +files=()
 +for source in "${sources[@]}"; do files+=("$project/src/com/android/internal/telephony/honor/$source.java"); done
 +mapfile -t fixtures < <(find "$project/tests/host/hnradio-broker-fixtures" -type f -name '*.java')
-+"${HNRADIO_JAVAC:-javac}" --release 17 -d "$output" "${files[@]}" "${fixtures[@]}" "$project/tests/host/com/android/internal/telephony/honor/HonorRadioCommBrokerHostTest.java" "$project/tests/host/com/android/internal/telephony/honor/HonorCommRequestsTest.java"
++"${HNRADIO_JAVAC:-javac}" --release 17 -d "$output" "${files[@]}" "${fixtures[@]}" "$project/tests/host/com/android/internal/telephony/honor/HonorRadioCommBrokerHostTest.java" "$project/tests/host/com/android/internal/telephony/honor/HonorCommRequestsTest.java" "$project/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java"
 +"${HNRADIO_JAVA:-java}" -cp "$output" com.android.internal.telephony.honor.HonorRadioCommBrokerHostTest
 +
 +"${HNRADIO_JAVA:-java}" -cp "$output" com.android.internal.telephony.honor.HonorCommRequestsTest
++"${HNRADIO_JAVA:-java}" -ea -cp "$output" com.android.internal.telephony.honor.HonorImsRoutingHostTest
 diff --git a/tests/host/run-ims-dc-broadcast-tests.py b/tests/host/run-ims-dc-broadcast-tests.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..89ba8ff6065bf526baa9c3ccbb7413bb48dfb9b4

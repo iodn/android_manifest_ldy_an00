@@ -209,15 +209,15 @@
     },
     {
       "path": "packages/services/Telephony",
-      "revision": "a4c7b9419d9da8a3cc7a0df7259cb129b4e472e6",
-      "tree": "83a620c0172d806301919d4054defd9a4f134331",
+      "revision": "8d77b55b7adc29178eecd8fa2bd5de2197c89ab4",
+      "tree": "a5ae6ceb514f221d2d479c8891ee99b3dd448a40",
       "base_revision": "ba9e999ccc7b9d710ec8e887d201688e99521684",
       "patch": "packages_services_Telephony.patch",
-      "patch_sha256": "11a2b1c180982708865c401070312fa4bd0e11504dce764d9325ec7e996db9a8",
+      "patch_sha256": "ef20ca00418d54854115f441dea2ebf0632b31eb72c6e5ef3da534ee4cafefed",
       "patch_tree_verified": true,
       "remote_url": "https://github.com/LineageOS/android_packages_services_Telephony",
-      "target_snapshot_revision": "a4c7b9419d9da8a3cc7a0df7259cb129b4e472e6",
-      "target_snapshot_tree": "83a620c0172d806301919d4054defd9a4f134331"
+      "target_snapshot_revision": "8d77b55b7adc29178eecd8fa2bd5de2197c89ab4",
+      "target_snapshot_tree": "a5ae6ceb514f221d2d479c8891ee99b3dd448a40"
     },
     {
       "path": "system/fs/fs_mgr",
