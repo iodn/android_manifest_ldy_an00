@@ -2114,7 +2114,7 @@ index 395be259bfbff1d97c73e12615eba69f7bd1ee97..ba007cd16c9ce9b5f018f5ff417244f5
       * Checks if any network scan is currently started on any of the available phones.
       *
 diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
-index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712d6de3a67 100644
+index 6d2e77d643659465a33645bb84126d973a80ca6d..33ca7ce5a0824cca12239c0788b2ca94c58ed6e1 100644
 --- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
 +++ b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
 @@ -67,7 +67,6 @@ import android.util.SparseIntArray;
@@ -2138,7 +2138,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
  
      @VisibleForTesting
      // It decides:
-@@ -434,25 +434,25 @@ public class PhoneSwitcher extends Handler {
+@@ -434,25 +434,26 @@ public class PhoneSwitcher extends Handler {
      }
  
      private boolean updatesIfPhoneInVoiceCallChanged() {
@@ -2153,6 +2153,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
 -            if (isPhoneInVoiceCall(phone) || isPhoneInVoiceCall(phone.getImsPhone())) {
 -                mPhoneIdInVoiceCall = phone.getPhoneId();
 -                break;
++            if (phone.getPhoneId() >= mActiveModemCount) continue;
 +            VoiceCallPriority candidate = VoiceCallPriority.forPhone(phone);
 +            // Keep the current owner on ties. A second SIM ringing must not preempt a live call.
 +            if (candidate.compareTo(priority) > 0 || (candidate == priority
@@ -2179,7 +2180,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
      }
  
      /**
-@@ -702,7 +702,7 @@ public class PhoneSwitcher extends Handler {
+@@ -702,7 +703,7 @@ public class PhoneSwitcher extends Handler {
                  break;
              }
              case EVENT_PRECISE_CALL_STATE_CHANGED: {
@@ -2188,7 +2189,38 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
                  if (!updatesIfPhoneInVoiceCallChanged()) {
                      break;
                  }
-@@ -1146,7 +1146,18 @@ public class PhoneSwitcher extends Handler {
+@@ -858,7 +859,8 @@ public class PhoneSwitcher extends Handler {
+         ImsPhone.ImsRegistrationRadioTechInfo imsRegistrationRadioTechInfo =
+                 (ImsPhone.ImsRegistrationRadioTechInfo) asyncResult.result;
+         if (imsRegistrationRadioTechInfo == null
+-                || imsRegistrationRadioTechInfo.phoneId() == INVALID_PHONE_INDEX
++                || imsRegistrationRadioTechInfo.phoneId() < 0
++                || imsRegistrationRadioTechInfo.phoneId() >= mActiveModemCount
+                 || imsRegistrationRadioTechInfo.imsRegistrationState()
+                 == RegistrationManager.REGISTRATION_STATE_REGISTERING) {
+             // Ignore REGISTERING state, handle only REGISTERED and NOT_REGISTERED
+@@ -897,6 +899,20 @@ public class PhoneSwitcher extends Handler {
+         // Dual SIM -> Single SIM switch.
+         for (int phoneId = oldActiveModemCount - 1; phoneId >= mActiveModemCount; phoneId--) {
+             mCurrentDdsSwitchFailure.remove(phoneId);
++            mImsRegistrationRadioTechMap.delete(phoneId);
++            DataSettingsManagerCallback callback = mDataSettingsManagerCallbacks.remove(phoneId);
++            Phone phone = PhoneFactory.getPhone(phoneId);
++            if (phone == null) continue;
++            phone.unregisterForEmergencyCallToggle(this);
++            phone.unregisterForPreciseCallStateChanged(this);
++            if (phone.getImsPhone() instanceof ImsPhone imsPhone) {
++                imsPhone.unregisterForPreciseCallStateChanged(this);
++                imsPhone.unregisterForImsRegistrationChanges(this);
++            }
++            if (callback != null) phone.getDataSettingsManager().unregisterCallback(callback);
++        }
++        if (mPhoneIdInVoiceCall >= activeModemCount) {
++            sendEmptyMessage(EVENT_PRECISE_CALL_STATE_CHANGED);
+         }
+ 
+         // Single SIM -> Dual SIM switch.
+@@ -1146,7 +1162,18 @@ public class PhoneSwitcher extends Handler {
          // phone ID. Ideally there should be a single set of checks that evaluate the correct
          // phoneId on a service-by-service basis (EIMS being one), but for now... just bypass
          // this logic in the no-SIM case.
@@ -2208,7 +2240,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
  
          if (oldPreferredDataPhoneId != mPreferredDataPhoneId) {
              sb.append(" preferred data phoneId ").append(oldPreferredDataPhoneId)
-@@ -1161,7 +1172,7 @@ public class PhoneSwitcher extends Handler {
+@@ -1161,7 +1188,7 @@ public class PhoneSwitcher extends Handler {
          // Always force DDS when radio on. This is to handle the corner cases that modem and android
          // DDS are out of sync after APM, AP should force DDS when radio on. long term solution
          // should be having API to query preferred data modem to detect the out-of-sync scenarios.
@@ -2217,7 +2249,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
              logl("evaluating due to " + sb);
              if (mHalCommandToUse == HAL_COMMAND_PREFERRED_DATA) {
                  // With HAL_COMMAND_PREFERRED_DATA, all phones are assumed to allow PS attach.
-@@ -1182,9 +1193,9 @@ public class PhoneSwitcher extends Handler {
+@@ -1182,9 +1209,9 @@ public class PhoneSwitcher extends Handler {
                          newActivePhones.add(i);
                      }
                  } else {
@@ -2230,7 +2262,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
                      }
  
                      if (newActivePhones.size() < mMaxDataAttachModemCount) {
-@@ -1364,6 +1375,7 @@ public class PhoneSwitcher extends Handler {
+@@ -1364,6 +1391,7 @@ public class PhoneSwitcher extends Handler {
      // This updates mPreferredDataPhoneId which decides which phone should handle default network
      // requests.
      protected void updatePreferredDataPhoneId() {
@@ -2238,7 +2270,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
          if (mEmergencyOverride != null && findPhoneById(mEmergencyOverride.mPhoneId) != null) {
              // Override DDS for emergency even if user data is not enabled, since it is an
              // emergency.
-@@ -1372,6 +1384,7 @@ public class PhoneSwitcher extends Handler {
+@@ -1372,6 +1400,7 @@ public class PhoneSwitcher extends Handler {
              logl("updatePreferredDataPhoneId: preferred data overridden for emergency."
                      + " phoneId = " + mEmergencyOverride.mPhoneId);
              mPreferredDataPhoneId = mEmergencyOverride.mPhoneId;
@@ -2246,7 +2278,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
              mLastSwitchPreferredDataReason = DataSwitch.Reason.DATA_SWITCH_REASON_UNKNOWN;
          } else {
               if (isInEmergencyMode()) {
-@@ -1382,6 +1395,9 @@ public class PhoneSwitcher extends Handler {
+@@ -1382,6 +1411,9 @@ public class PhoneSwitcher extends Handler {
                  int imsRegTech = mImsRegTechProvider.get(mContext, mPhoneIdInVoiceCall);
                  if (imsRegTech != REGISTRATION_TECH_IWLAN) {
                      if (imsRegTech != REGISTRATION_TECH_CROSS_SIM) {
@@ -2256,7 +2288,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
                          mPreferredDataPhoneId = shouldSwitchDataDueToInCall()
                                  ? mPhoneIdInVoiceCall : getFallbackDataPhoneIdForInternetRequests();
                      } else {
-@@ -1423,6 +1439,7 @@ public class PhoneSwitcher extends Handler {
+@@ -1423,6 +1455,7 @@ public class PhoneSwitcher extends Handler {
       * @return {@code true} if should switch data to the phone in voice call
       */
      private boolean shouldSwitchDataDueToInCall() {
@@ -2264,7 +2296,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
          Phone voicePhone = findPhoneById(mPhoneIdInVoiceCall);
          Phone defaultDataPhone = getPhoneBySubId(mPrimaryDataSubId);
          return defaultDataPhone != null // check user enabled data
-@@ -1714,25 +1731,6 @@ public class PhoneSwitcher extends Handler {
+@@ -1714,25 +1747,6 @@ public class PhoneSwitcher extends Handler {
                  subId, needValidation ? 1 : 0, callback).sendToTarget();
      }
  
@@ -2290,7 +2322,7 @@ index 6d2e77d643659465a33645bb84126d973a80ca6d..b3a0b383e70bd71d15c8a71ef8f5c712
      private void updateHalCommandToUse() {
          mHalCommandToUse = mRadioConfig.isSetPreferredDataCommandSupported()
                  ? HAL_COMMAND_PREFERRED_DATA : HAL_COMMAND_ALLOW_DATA;
-@@ -1875,6 +1873,7 @@ public class PhoneSwitcher extends Handler {
+@@ -1875,6 +1889,7 @@ public class PhoneSwitcher extends Handler {
          pw.println("mMaxDataAttachModemCount=" + mMaxDataAttachModemCount);
          pw.println("mActiveModemCount=" + mActiveModemCount);
          pw.println("mPhoneIdInVoiceCall=" + mPhoneIdInVoiceCall);
@@ -9308,7 +9340,7 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..a905fda1c1469721ba4a3daecbfa18ce
      public void testRecoveryStepPDPReset() throws Exception {
          sendValidationStatusCallback(NetworkAgent.VALIDATION_STATUS_VALID);
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
-index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..a8e47b1b86f002bbc8e5b1e91b6b04a376d15f12 100644
+index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..c7dfdcd02de7ee374d9812de7c7bcbd9527cda23 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
 @@ -725,30 +725,55 @@ public class PhoneSwitcherTest extends TelephonyTest {
@@ -9438,6 +9470,37 @@ index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..a8e47b1b86f002bbc8e5b1e91b6b04a3
  
          // Phone 0 should remain the default data phone.
          assertEquals(0, mPhoneSwitcherUT.getPreferredDataPhoneId());
+@@ -1531,6 +1587,30 @@ public class PhoneSwitcherTest extends TelephonyTest {
+         verify(mMockRadioConfig, times(1)).setPreferredDataModem(eq(0), any());
+     }
+ 
++    @Test
++    public void testDeactivatedPhoneRetainedByPhoneFactoryCannotKeepCallPriority()
++            throws Exception {
++        initialize();
++        setAllPhonesInactive();
++        setSlotIndexToSubId(0, 1);
++        setSlotIndexToSubId(1, 2);
++        setDefaultDataSubId(1);
++        doReturn(true).when(mPhone).isUserDataEnabled();
++        doReturn(true).when(mDataSettingsManager2).isDataEnabled();
++        mockImsRegTech(1, REGISTRATION_TECH_LTE);
++        notifyPhoneAsInCall(mImsPhone2);
++        assertEquals(1, mPhoneSwitcherUT.getPreferredDataPhoneId());
++
++        // Keep the original Phone objects, as PhoneFactory does when a modem is disabled.
++        doReturn(1).when(mTelephonyManager).getActiveModemCount();
++        Message.obtain(mPhoneSwitcherUT, EVENT_MULTI_SIM_CONFIG_CHANGED,
++                new AsyncResult(null, 1, null)).sendToTarget();
++        processAllMessages();
++        verify(mPhone2).unregisterForPreciseCallStateChanged(mPhoneSwitcherUT);
++        verify(mImsPhone2).unregisterForImsRegistrationChanges(mPhoneSwitcherUT);
++        assertEquals(0, mPhoneSwitcherUT.getPreferredDataPhoneId());
++    }
++
+     @Test
+     public void testScheduledRetryWhileMultiSimConfigChange() throws Exception {
+         doReturn(true).when(mMockRadioConfig).isSetPreferredDataCommandSupported();
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/uicc/UiccControllerTest.java b/tests/telephonytests/src/com/android/internal/telephony/uicc/UiccControllerTest.java
 index 990b28ab4f8b3c38175c93b068f2c06c741fdb24..9be5dd901b055dbb7fb7862cd8c027c590a50c30 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/uicc/UiccControllerTest.java
