@@ -1244,6 +1244,23 @@ index afb99056ee9dbff744188c82a4951bdf2958d705..54e148c07ce5a3485c3d6bbaa3d79743
      }
  
      @UnsupportedAppUsage
+diff --git a/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java b/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
+index ff0c6c188e1b72799f58ea70a639e4db532259a2..ed4b7cb70f85ecbf5af81486ab14d26f5dceca40 100644
+--- a/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
++++ b/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
+@@ -118,9 +118,10 @@ public class RadioConfigResponseAidl extends
+             RadioResponseInfo info, int[] enabledLogicalSlots) throws RemoteException {
+         RILRequest rr = mRadioConfig.processResponse(info);
+         if (rr != null) {
+-            ArrayList<Integer> ret = RILUtils.primitiveArrayToArrayList(enabledLogicalSlots);
+             if (info.error == android.hardware.radio.RadioError.NONE) {
+-                // send response
++                // Match onSimultaneousCallingSupportChanged when the modem supplies no slots.
++                ArrayList<Integer> ret = enabledLogicalSlots == null ? new ArrayList<>()
++                        : RILUtils.primitiveArrayToArrayList(enabledLogicalSlots);
+                 RadioResponse.sendMessageResponse(rr.mResult, ret);
+                 logd(rr, RILUtils.requestToString(rr.mRequest) + " " + ret);
+             } else {
 diff --git a/src/java/com/android/internal/telephony/RadioIndication.java b/src/java/com/android/internal/telephony/RadioIndication.java
 index 6560d4fa653b15fa3b88a4f4d96e3eb268c0ecab..98397a29ec38b8678b697d9dd83527bafe117dc3 100644
 --- a/src/java/com/android/internal/telephony/RadioIndication.java

@@ -92,15 +92,15 @@
     },
     {
       "path": "frameworks/opt/telephony",
-      "revision": "b3ade8de9bc3a964574066c47abdb10daa85209f",
-      "tree": "42c2ed8ba7187cf70672ee398732c82f1c60ccaf",
+      "revision": "103e51a93ceace7939dc6f38a681d2b0987495f4",
+      "tree": "6fb723c7b44dbc7a7e044e1b6cc2acb9314b65ca",
       "base_revision": "3e3411c08a55b32f42dd5d7cbcd10bc33c12f705",
       "patch": "patches/frameworks_opt_telephony.patch",
-      "patch_sha256": "3f18d02fa8f6b5173dc041eb6650a49b03136acf5d2aa58196a7431c71f1ebee",
+      "patch_sha256": "a813fd5b9af50cac0522a49f76495d8fd0f95f5850a5cf61f091f30971a8c946",
       "patch_tree_verified": true,
       "remote_url": "https://github.com/LineageOS/android_frameworks_opt_telephony",
-      "target_snapshot_revision": "b3ade8de9bc3a964574066c47abdb10daa85209f",
-      "target_snapshot_tree": "42c2ed8ba7187cf70672ee398732c82f1c60ccaf"
+      "target_snapshot_revision": "103e51a93ceace7939dc6f38a681d2b0987495f4",
+      "target_snapshot_tree": "6fb723c7b44dbc7a7e044e1b6cc2acb9314b65ca"
     },
     {
       "path": "hardware/honor/ldy_an00/ims",
