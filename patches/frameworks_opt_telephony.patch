@@ -1476,7 +1476,7 @@ index a189a22ec4587fa2205906cb9cc26c293350b3a3..ccf8f5a217b0c76c5e687555c965ae5c
  
          // mobile data policy : auto data switch
 diff --git a/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java b/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
-index 395be259bfbff1d97c73e12615eba69f7bd1ee97..87488b28a605082b2a47d81a763da293efda8ed9 100644
+index 395be259bfbff1d97c73e12615eba69f7bd1ee97..a64408a7987747149eb8799e2b9aea788047a107 100644
 --- a/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
 +++ b/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
 @@ -17,6 +17,8 @@
@@ -1496,6 +1496,21 @@ index 395be259bfbff1d97c73e12615eba69f7bd1ee97..87488b28a605082b2a47d81a763da293
  import com.android.internal.telephony.PhoneConstants;
  import com.android.internal.telephony.PhoneFactory;
  import com.android.internal.telephony.data.DataConfigManager.DataConfigManagerCallback;
+@@ -900,10 +903,10 @@ public class DataStallRecoveryManager extends Handler {
+     /** Cancel the network check timer. */
+     private void cancelNetworkCheckTimer() {
+         log("cancelNetworkCheckTimer()");
+-        if (mNetworkCheckTimerStarted) {
+-            mNetworkCheckTimerStarted = false;
+-            removeMessages(EVENT_SEND_DATA_STALL_BROADCAST);
+-        }
++        // A validation success can race the initial broadcast or the delayed action itself.
++        mNetworkCheckTimerStarted = false;
++        removeMessages(EVENT_SEND_DATA_STALL_BROADCAST);
++        removeMessages(EVENT_DO_RECOVERY);
+     }
+ 
+     /**
 @@ -947,6 +950,11 @@ public class DataStallRecoveryManager extends Handler {
              return false;
          }
@@ -8331,7 +8346,7 @@ index ce838771c13de9128d27adaf4ab59e948025d811..cf7294391e9839bdf484fb34a7c9682b
      public void testUpdateDataEnabledAndNotifyOverride() throws Exception {
          // Mock another DDS phone.
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
-index 0552d2fd1949e024a4e0a92806ca98efa94e373b..17ca5d99755fa8fc46cccb78778bd123a120cad3 100644
+index 0552d2fd1949e024a4e0a92806ca98efa94e373b..0b4239ac471840baa1f273a2aa627225573fcd88 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
 @@ -44,7 +44,9 @@ import android.test.mock.MockContentResolver;
@@ -8344,7 +8359,7 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..17ca5d99755fa8fc46cccb78778bd123
  import com.android.internal.telephony.TelephonyTest;
  import com.android.internal.telephony.data.DataNetworkController.DataNetworkControllerCallback;
  import com.android.internal.telephony.data.DataSettingsManager.DataSettingsManagerCallback;
-@@ -226,6 +228,46 @@ public class DataStallRecoveryManagerTest extends TelephonyTest {
+@@ -226,6 +228,57 @@ public class DataStallRecoveryManagerTest extends TelephonyTest {
          processAllMessages();
      }
  
@@ -8386,6 +8401,17 @@ index 0552d2fd1949e024a4e0a92806ca98efa94e373b..17ca5d99755fa8fc46cccb78778bd123
 +        doReturn(Set.of(1)).when(mPhoneConfigurationManager)
 +                .getSlotsSupportingSimultaneousCellularCalls();
 +        assertThat(DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)).isTrue();
++    }
++
++    @Test
++    public void testValidationCancelsQueuedStallWork() {
++        mDataStallRecoveryManager.sendEmptyMessageDelayed(
++                1 /* EVENT_SEND_DATA_STALL_BROADCAST */, 1000);
++        mDataStallRecoveryManager.sendEmptyMessageDelayed(2 /* EVENT_DO_RECOVERY */, 1000);
++        sendValidationStatusCallback(NetworkAgent.VALIDATION_STATUS_VALID);
++        processAllMessages();
++        assertThat(mDataStallRecoveryManager.hasMessages(1)).isFalse();
++        assertThat(mDataStallRecoveryManager.hasMessages(2)).isFalse();
 +    }
 +
      @Test
