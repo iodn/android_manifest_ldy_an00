@@ -1357,6 +1357,28 @@ index afb99056ee9dbff744188c82a4951bdf2958d705..54e148c07ce5a3485c3d6bbaa3d79743
      }
  
      @UnsupportedAppUsage
+diff --git a/src/java/com/android/internal/telephony/RadioConfig.java b/src/java/com/android/internal/telephony/RadioConfig.java
+index a2e3c3269f3e57477b6e019266e0fa9d81a0d828..1dc2e41250386486a5668212b49d088e7d07c2a6 100644
+--- a/src/java/com/android/internal/telephony/RadioConfig.java
++++ b/src/java/com/android/internal/telephony/RadioConfig.java
+@@ -485,7 +485,7 @@ public class RadioConfig extends Handler {
+      * Wrapper function for IRadioConfig.getSimultaneousCallingSupport().
+      */
+     public void updateSimultaneousCallingSupport(Message result) {
+-        RadioConfigProxy proxy = getRadioConfigProxy(null);
++        RadioConfigProxy proxy = getRadioConfigProxy(result);
+         if (proxy.isEmpty()) return;
+ 
+         if (proxy.getVersion().less(RIL.RADIO_HAL_VERSION_2_2)) {
+@@ -513,7 +513,7 @@ public class RadioConfig extends Handler {
+      * Wrapper function for IRadioConfig.getPhoneCapability().
+      */
+     public void getPhoneCapability(Message result) {
+-        RadioConfigProxy proxy = getRadioConfigProxy(null);
++        RadioConfigProxy proxy = getRadioConfigProxy(result);
+         if (proxy.isEmpty()) return;
+ 
+         if (proxy.getVersion().less(RIL.RADIO_HAL_VERSION_1_1)) {
 diff --git a/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java b/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
 index ff0c6c188e1b72799f58ea70a639e4db532259a2..ed4b7cb70f85ecbf5af81486ab14d26f5dceca40 100644
 --- a/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
