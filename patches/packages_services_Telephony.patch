@@ -17964,10 +17964,10 @@ index 0000000000000000000000000000000000000000..59ead3a5d9f2d80c27a3ab8d0da3bc43
 +package android.os; public class RemoteException extends Exception { public RemoteException(String s){super(s);} }
 diff --git a/tests/host/com/android/internal/telephony/honor/AssistAdmissionWakeupHostTest.java b/tests/host/com/android/internal/telephony/honor/AssistAdmissionWakeupHostTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..133b020adadfa04f7cc3931e842962f93cc6ed44
+index 0000000000000000000000000000000000000000..c98556c5cdcc34e579d2fc624b095a9a86cb4889
 --- /dev/null
 +++ b/tests/host/com/android/internal/telephony/honor/AssistAdmissionWakeupHostTest.java
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,136 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -18090,9 +18090,17 @@ index 0000000000000000000000000000000000000000..133b020adadfa04f7cc3931e842962f9
 +  HonorRadioCommBroker.sendCallQos(0,false,3,reply,outcomes::add);Handler.drain();radio.complete();ackAll();
 +  check(MtkAssistTransport.sent.size()==before,"admission wake preserves terminal VoIP refusal");
 +  lease.acquire(scope,client,endpoint,2,1000);int unchanged=notices[0];
++  before=MtkAssistTransport.sent.size();
 +  check(!lease.complete(scope,client,endpoint,3,false),"uncertain END remains unknown");
 +  Handler.drain();
-+  check(notices[0]==unchanged && !HonorRadioCommBroker.snapshot(0).ready(),"UNKNOWN must not publish admission readiness");
++  check(notices[0]>unchanged,"UNKNOWN notifies existing users to retire their previous state");
++  check(!HonorRadioCommBroker.snapshot(0).ready() && !HonorRadioCommBroker.snapshot(1).ready(),
++          "UNKNOWN must not admit either slot");
++  check(MtkAssistTransport.sent.size()==before,"UNKNOWN must not submit fresh Assist work");
++  try {
++   lease.requestRouteAdmission();
++   throw new AssertionError("UNKNOWN admitted a SIM route change");
++  } catch(IllegalStateException expected) { checks++; }
 +  System.out.println("PASS "+checks+" actual Assist/VoIP+broker+lease admission-wakeup checks");
 + }
 +}
