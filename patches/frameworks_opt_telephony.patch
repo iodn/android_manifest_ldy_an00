@@ -1380,10 +1380,40 @@ index a2e3c3269f3e57477b6e019266e0fa9d81a0d828..1dc2e41250386486a5668212b49d088e
  
          if (proxy.getVersion().less(RIL.RADIO_HAL_VERSION_1_1)) {
 diff --git a/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java b/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
-index ff0c6c188e1b72799f58ea70a639e4db532259a2..ed4b7cb70f85ecbf5af81486ab14d26f5dceca40 100644
+index ff0c6c188e1b72799f58ea70a639e4db532259a2..ff32d9e460db5d23554165a3b33f56829d3ccf1a 100644
 --- a/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
 +++ b/src/java/com/android/internal/telephony/RadioConfigResponseAidl.java
-@@ -118,9 +118,10 @@ public class RadioConfigResponseAidl extends
+@@ -95,16 +95,21 @@ public class RadioConfigResponseAidl extends
+             android.hardware.radio.config.PhoneCapability phoneCapability) throws RemoteException {
+         RILRequest rr = mRadioConfig.processResponse(info);
+         if (rr != null) {
++            // Some radios omit the logical modem list on errors. Preserve the modem error.
++            int error = info.error;
++            if (error == android.hardware.radio.RadioError.NONE
++                    && (phoneCapability == null || phoneCapability.logicalModemIds == null)) {
++                error = android.hardware.radio.RadioError.INVALID_RESPONSE;
++            }
++            if (error != android.hardware.radio.RadioError.NONE) {
++                rr.onError(error, null);
++                loge(rr, RILUtils.requestToString(rr.mRequest) + " error " + error);
++                return;
++            }
+             PhoneCapability ret = RILUtils.convertHalPhoneCapability(
+                     mRadioConfig.getDeviceNrCapabilities(), phoneCapability);
+-            if (info.error == android.hardware.radio.RadioError.NONE) {
+-                // send response
+-                RadioResponse.sendMessageResponse(rr.mResult, ret);
+-                logd(rr, RILUtils.requestToString(rr.mRequest) + " " + ret.toString());
+-            } else {
+-                rr.onError(info.error, ret);
+-                loge(rr, RILUtils.requestToString(rr.mRequest) + " error " + info.error);
+-            }
++            RadioResponse.sendMessageResponse(rr.mResult, ret);
++            logd(rr, RILUtils.requestToString(rr.mRequest) + " " + ret);
+         } else {
+             loge("getPhoneCapabilityResponse: Error " + info.toString());
+         }
+@@ -118,9 +123,10 @@ public class RadioConfigResponseAidl extends
              RadioResponseInfo info, int[] enabledLogicalSlots) throws RemoteException {
          RILRequest rr = mRadioConfig.processResponse(info);
          if (rr != null) {
