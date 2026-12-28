@@ -1571,7 +1571,7 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
  
      /**
 diff --git a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
-index 66c732efb43abd8a5223032b85344fbe8a19d64c..84c6a2b6e9ec5ca016730ac7c524ab8359460693 100644
+index 66c732efb43abd8a5223032b85344fbe8a19d64c..7fe1d3d645f5ee112ba147d0f6c6e93a9bc8b28d 100644
 --- a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
 +++ b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
 @@ -94,12 +94,15 @@ public class SimultaneousCallingTracker {
@@ -1632,6 +1632,19 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..84c6a2b6e9ec5ca016730ac7c524ab83
          }
      }
  
+@@ -478,7 +491,11 @@ public class SimultaneousCallingTracker {
+ 
+             // Notify listeners that simultaneous calling support has changed:
+             for (Listener l : mListeners) {
+-                l.onSimultaneousCallingSupportChanged(simultaneousCallSubscriptionIdMap);
++                try {
++                    l.onSimultaneousCallingSupportChanged(simultaneousCallSubscriptionIdMap);
++                } catch (RuntimeException e) {
++                    Log.w(LOG_TAG, "Failed to update a simultaneous calling listener: " + e);
++                }
+             }
+         } catch (Exception e) {
+             Log.w(LOG_TAG, "handleSimultaneousCallingSupportChanged: Exception = " + e);
 diff --git a/src/java/com/android/internal/telephony/data/CellularDataService.java b/src/java/com/android/internal/telephony/data/CellularDataService.java
 index ee359b03d9dd69db6217a2ea10c97a7191ceff95..495a94ac0e4b071b5ec316c41a142198aa7858e3 100644
 --- a/src/java/com/android/internal/telephony/data/CellularDataService.java
@@ -8720,13 +8733,25 @@ index c668481eafa453fabac17929bcd7e353b4137cb2..074c3b0b6056443b506aa4ab7958637a
      public void registerForInCallVoicePrivacyOn(Handler h, int what, Object obj) {
  
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
-index a5f35794324ac3f421c8a5aee764e58aa8c5726c..462b04be8b09194145353a9caeb01b7167869cf8 100644
+index a5f35794324ac3f421c8a5aee764e58aa8c5726c..066f72067ff95d8ff5002b3699b524783368621d 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
-@@ -212,6 +212,28 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
+@@ -212,6 +212,40 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
          processAllMessages();
      }
  
++    @Test
++    @SmallTest
++    public void testFailingPhoneAccountDoesNotSuppressPeerUpdate() throws Exception {
++        init(2);
++        setAndVerifyStaticCapability(STATIC_DSDA_CAPABILITY);
++        mSct.addListener(map -> { throw new IllegalStateException(); });
++        List<Set<Integer>> received = new ArrayList<>();
++        mSct.addListener(map -> received.add(map.get(10)));
++        setAndVerifySlotsSupportingSimultaneousCellularCalling(Arrays.asList(0, 1));
++        assertEquals(List.of(Set.of(110)), received);
++    }
++
 +    @Test
 +    @SmallTest
 +    public void testSubscriptionReadyBeforeSimultaneousCallingCapability() throws Exception {
