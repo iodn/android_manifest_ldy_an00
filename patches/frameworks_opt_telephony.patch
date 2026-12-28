@@ -374,21 +374,23 @@ index 0d068406a516f091ed34602747489315360ddfe3..d98957ccd8f8660c7797009ec6a754fd
          }
  
 diff --git a/src/java/com/android/internal/telephony/PhoneConfigurationManager.java b/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
-index 975b759442b45fa385c399bb600e85d46c358951..9869d60dea98939cf173667b2e108622e4cdcbcd 100644
+index 975b759442b45fa385c399bb600e85d46c358951..97415c5589b71c06da4bc23a59b9c862dba76a7a 100644
 --- a/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
 +++ b/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
-@@ -102,7 +102,9 @@ public class PhoneConfigurationManager {
+@@ -102,8 +102,10 @@ public class PhoneConfigurationManager {
      // Static capability retrieved from the modem - may be null in the case where no info has been
      // retrieved yet.
      private PhoneCapability mStaticCapability = null;
 -    private final Set<Integer> mSlotsSupportingSimultaneousCellularCalls = new HashSet<>(3);
+-    private final Set<Integer> mSubIdsSupportingSimultaneousCellularCalls = new HashSet<>(3);
 +    private int mSimultaneousCallingRequestId;
 +    private boolean mMonitorCellularCalling;
 +    private volatile Set<Integer> mSlotsSupportingSimultaneousCellularCalls = Set.of();
-     private final Set<Integer> mSubIdsSupportingSimultaneousCellularCalls = new HashSet<>(3);
++    private Set<Integer> mSubIdsSupportingSimultaneousCellularCalls = Set.of();
      private final HashSet<Consumer<Set<Integer>>> mSimultaneousCellularCallingListeners =
              new HashSet<>(1);
-@@ -203,9 +205,12 @@ public class PhoneConfigurationManager {
+     private final RadioConfig mRadioConfig;
+@@ -203,14 +205,16 @@ public class PhoneConfigurationManager {
       */
      private void updateSimultaneousSubIdsFromPhoneIdMappingAndNotify() {
          Set<Integer> slotCandidates = mSlotsSupportingSimultaneousCellularCalls.stream()
@@ -403,7 +405,13 @@ index 975b759442b45fa385c399bb600e85d46c358951..9869d60dea98939cf173667b2e108622
          if (mSubIdsSupportingSimultaneousCellularCalls.equals(slotCandidates))  return;
          log("updateSimultaneousSubIdsFromPhoneIdMapping update: "
                  + mSubIdsSupportingSimultaneousCellularCalls + " -> " + slotCandidates);
-@@ -260,28 +265,45 @@ public class PhoneConfigurationManager {
+-        mSubIdsSupportingSimultaneousCellularCalls.clear();
+-        mSubIdsSupportingSimultaneousCellularCalls.addAll(slotCandidates);
++        mSubIdsSupportingSimultaneousCellularCalls = Set.copyOf(slotCandidates);
+         mNotifier.notifySimultaneousCellularCallingSubscriptionsChanged(
+                 mSubIdsSupportingSimultaneousCellularCalls);
+     }
+@@ -260,28 +264,45 @@ public class PhoneConfigurationManager {
          }
      }
  
@@ -454,7 +462,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..9869d60dea98939cf173667b2e108622
          }
          // Register for subId updates to notify listeners when simultaneous calling is configured
          if (bkwdsCompatDsda || halSupportSimulCalling) {
-@@ -349,15 +371,17 @@ public class PhoneConfigurationManager {
+@@ -349,15 +370,17 @@ public class PhoneConfigurationManager {
                      break;
                  case EVENT_GET_PHONE_CAPABILITY_DONE:
                      ar = (AsyncResult) msg.obj;
@@ -475,7 +483,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..9869d60dea98939cf173667b2e108622
                      }
                      break;
                  case EVENT_DEVICE_CONFIG_CHANGED:
-@@ -374,41 +398,32 @@ public class PhoneConfigurationManager {
+@@ -374,41 +397,32 @@ public class PhoneConfigurationManager {
                      break;
                  case EVENT_SIMULTANEOUS_CALLING_SUPPORT_CHANGED:
                  case EVENT_GET_SIMULTANEOUS_CALLING_SUPPORT_DONE:
@@ -538,7 +546,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..9869d60dea98939cf173667b2e108622
                      updateSimultaneousSubIdsFromPhoneIdMappingAndNotify();
                      notifySimultaneousCellularCallingSlotsChanged();
                      break;
-@@ -534,7 +549,8 @@ public class PhoneConfigurationManager {
+@@ -534,7 +548,8 @@ public class PhoneConfigurationManager {
          log("updateSimultaneousCallingSupport: sending the request for "
                  + "getting the list of logical slots supporting simultaneous cellular calling");
          Message callback = Message.obtain(
@@ -548,7 +556,7 @@ index 975b759442b45fa385c399bb600e85d46c358951..9869d60dea98939cf173667b2e108622
          mRadioConfig.updateSimultaneousCallingSupport(callback);
          log("updateSimultaneousCallingSupport: "
                  + "mSlotsSupportingSimultaneousCellularCalls = " +
-@@ -703,9 +719,7 @@ public class PhoneConfigurationManager {
+@@ -703,9 +718,7 @@ public class PhoneConfigurationManager {
                  maybeEnableCellularDSDASupport();
              } else {
                  // The number of active modems is 0 or 1, disable cellular DSDA:
@@ -8503,10 +8511,22 @@ index 0000000000000000000000000000000000000000..e0a43edcc7b85bc6489c8e839b4b49fb
 +if __name__ == "__main__":
 +    main()
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
-index e60c1f155f5e449abb40218618a2a03026632522..4577cfae4f29416b3f13b1e0f1df2c38e9ba7514 100644
+index e60c1f155f5e449abb40218618a2a03026632522..17ec58aeaf71fedf7d2585d73dbe4acd61767858 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/PhoneConfigurationManagerTest.java
-@@ -290,6 +290,7 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -248,8 +248,10 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+         doReturn(phone1SubIdV2).when(mPhone1).getSubId();
+         cBCaptor.getValue().onSubscriptionsChanged();
+         processAllMessages();
+-        verify(mMockRegistryManager, times(2))
++        verify(mMockRegistryManager)
+                 .notifySimultaneousCellularCallingSubscriptionsChanged(eq(expectedSubIds));
++        verify(mMockRegistryManager).notifySimultaneousCellularCallingSubscriptionsChanged(
++                eq(Set.of(phone0SubId, phone1SubId)));
+     }
+ 
+     @Test
+@@ -290,6 +292,7 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
                  eq(expectedSubIds));
          assertEquals(expectedSlots, cachedSimultaneousCallingSlots[0]);
  
@@ -8514,14 +8534,17 @@ index e60c1f155f5e449abb40218618a2a03026632522..4577cfae4f29416b3f13b1e0f1df2c38
          // Simultaneous Calling Disabled
          mPcm.updateSimultaneousCallingSupport();
          List<Integer> disabled = List.of();
-@@ -300,12 +301,109 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -300,12 +303,111 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          msg.sendToTarget();
          processAllMessages();
  
 +        assertEquals(expectedSlots, previousSlots);
          assertEquals(Collections.emptySet(), mPcm.getSlotsSupportingSimultaneousCellularCalls());
-         verify(mMockRegistryManager, times(2))
+-        verify(mMockRegistryManager, times(2))
++        verify(mMockRegistryManager)
                  .notifySimultaneousCellularCallingSubscriptionsChanged(eq(Collections.emptySet()));
++        verify(mMockRegistryManager).notifySimultaneousCellularCallingSubscriptionsChanged(
++                eq(Set.of(phone0SubId, phone1SubId)));
          assertEquals(Collections.emptySet(), cachedSimultaneousCallingSlots[0]);
      }
  
@@ -8624,7 +8647,7 @@ index e60c1f155f5e449abb40218618a2a03026632522..4577cfae4f29416b3f13b1e0f1df2c38
      @Test
      @SmallTest
      public void testSimultaneousCallingSubIdMappingChanges() throws Exception {
-@@ -345,6 +443,19 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -345,6 +447,19 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          verify(mMockRegistryManager).notifySimultaneousCellularCallingSubscriptionsChanged(
                  eq(expectedSubIds));
  
@@ -8644,7 +8667,7 @@ index e60c1f155f5e449abb40218618a2a03026632522..4577cfae4f29416b3f13b1e0f1df2c38
          // Change sub ID mapping
          final int phone1SubIdV2 = 4;
          expectedSubIds.clear();
-@@ -353,7 +464,7 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
+@@ -353,7 +468,7 @@ public class PhoneConfigurationManagerTest extends TelephonyTest {
          doReturn(phone1SubIdV2).when(mPhone1).getSubId();
          cBCaptor.getValue().onSubscriptionsChanged();
          processAllMessages();
