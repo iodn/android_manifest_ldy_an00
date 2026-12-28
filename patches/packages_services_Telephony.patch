@@ -23,7 +23,7 @@ index a343e32a35376ace0fe91bcb0b61d7543609e7c0..8a2eb389070a80ba5caa3588102c235c
 +    aidl: { local_include_dirs: ["honor-lpa-lease/aidl"] },
 +}
 diff --git a/AndroidManifest.xml b/AndroidManifest.xml
-index 530c4008620a731cdd412fb298d2bd8552e6b329..19610178593f855841e96892c377dd23b5d9b225 100644
+index 530c4008620a731cdd412fb298d2bd8552e6b329..775b603c77585affbac2ac925301ae4dded177c0 100644
 --- a/AndroidManifest.xml
 +++ b/AndroidManifest.xml
 @@ -27,6 +27,9 @@
@@ -61,17 +61,24 @@ index 530c4008620a731cdd412fb298d2bd8552e6b329..19610178593f855841e96892c377dd23
  
          <provider android:name="IccProvider"
                  android:authorities="icc"
-@@ -654,6 +668,9 @@
+@@ -654,6 +668,16 @@
                  <action android:name="android.telephony.data.DataService" />
              </intent-filter>
          </service>
 +        <service android:name="com.android.internal.telephony.honor.HonorIwlanDataService"
 +            android:exported="false"
 +            android:permission="android.permission.BIND_TELEPHONY_DATA_SERVICE" />
++        <service android:name="com.android.internal.telephony.honor.HonorQualifiedNetworksService"
++            android:exported="false"
++            android:permission="android.permission.BIND_TELEPHONY_DATA_SERVICE">
++            <intent-filter>
++                <action android:name="android.telephony.data.QualifiedNetworksService" />
++            </intent-filter>
++        </service>
  
          <activity
              android:name=".settings.RadioInfo"
-@@ -693,5 +710,11 @@
+@@ -693,5 +717,11 @@
                  <action android:name="android.telephony.DomainSelectionService"/>
              </intent-filter>
          </service>
@@ -9355,6 +9362,77 @@ index 0000000000000000000000000000000000000000..5d21c51cc123522c3da8290823d3da21
 +
 +        boolean sameAssignment(Snapshot other) {
 +            return sameSubscriptionsAndRafs(other) && java.util.Arrays.equals(uuids, other.uuids);
++        }
++    }
++}
+diff --git a/src/com/android/internal/telephony/honor/HonorQualifiedNetworksService.java b/src/com/android/internal/telephony/honor/HonorQualifiedNetworksService.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..349b82170752f2ce545dfec92ff537f308bd15b5
+--- /dev/null
++++ b/src/com/android/internal/telephony/honor/HonorQualifiedNetworksService.java
+@@ -0,0 +1,65 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.internal.telephony.honor;
++
++import android.telephony.AccessNetworkConstants.AccessNetworkType;
++import android.telephony.SubscriptionManager;
++import android.telephony.data.ApnSetting;
++import android.telephony.data.QualifiedNetworksService;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Translate the modem's ordered IMS transports without changing the default data subscription. */
++public final class HonorQualifiedNetworksService extends QualifiedNetworksService {
++    @Override
++    public NetworkAvailabilityProvider onCreateNetworkAvailabilityProvider(int slotIndex) {
++        if (slotIndex < 0 || slotIndex > 1 || !SubscriptionManager.isValidSlotIndex(slotIndex)) {
++            return null;
++        }
++        try {
++            HonorRadioCommBroker.initialize(getApplicationContext());
++        } catch (IllegalStateException unavailable) {
++            // Never compete for the vendor callback when another owner is present.
++            return null;
++        }
++        return new Provider(slotIndex);
++    }
++
++    private final class Provider extends NetworkAvailabilityProvider {
++        private final Runnable unregister;
++
++        Provider(int slotIndex) {
++            super(slotIndex);
++            unregister = HonorRadioCommBroker.listenForQualifiedNetworks(slotIndex, this::onNetworks);
++        }
++
++        private void onNetworks(int[] values) {
++            if (values == null) {
++                // Radio death invalidates its previous suggestion.
++                updateQualifiedNetworkTypes(ApnSetting.TYPE_IMS, List.of());
++                return;
++            }
++            // HnRadio 1501 carries mode, APN mask, then transports in order of preference.
++            if (values.length < 3 || values[1] != ApnSetting.TYPE_IMS) return;
++            List<Integer> networks = new ArrayList<>(2);
++            for (int i = 2; i < values.length; i++) {
++                int network = switch (values[i]) {
++                    case 1 -> AccessNetworkType.EUTRAN;
++                    case 2 -> AccessNetworkType.IWLAN;
++                    default -> AccessNetworkType.UNKNOWN;
++                };
++                if (network == AccessNetworkType.UNKNOWN) return;
++                if (!networks.contains(network)) networks.add(network);
++            }
++            updateQualifiedNetworkTypes(ApnSetting.TYPE_IMS, networks);
++        }
++
++        @Override
++        public void close() {
++            unregister.run();
 +        }
 +    }
 +}
@@ -19188,10 +19266,10 @@ index 0000000000000000000000000000000000000000..932297d340bed9f758cd49ce2f2da036
 +}
 diff --git a/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java b/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..9180612a2a905d2bafd0bc7c2189ff36a3dab0ff
+index 0000000000000000000000000000000000000000..a7393d5ac7717a0c1fe5deb49e59f473e6d382ce
 --- /dev/null
 +++ b/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,122 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -19200,6 +19278,8 @@ index 0000000000000000000000000000000000000000..9180612a2a905d2bafd0bc7c2189ff36
 +
 +import android.os.Looper;
 +import android.os.ServiceManager;
++import android.telephony.SubscriptionManager;
++import android.telephony.data.QualifiedNetworksService.Update;
 +
 +import com.android.internal.telephony.honor.HonorRadioCommBrokerHostTest.Radio;
 +import com.android.phone.PhoneGlobals;
@@ -19273,7 +19353,43 @@ index 0000000000000000000000000000000000000000..9180612a2a905d2bafd0bc7c2189ff36
 +        Looper.drain();
 +        assert events.size() == 3 && replacement.acks == 1;
 +        assert first.sent.isEmpty() && second.sent.isEmpty() && replacement.sent.isEmpty();
-+        System.out.println("IMS radio listener tests passed");
++        checkProvider(first, replacement);
++        System.out.println("IMS radio listener and transport selection tests passed");
++    }
++
++    private static void checkProvider(Radio first, Radio second) {
++        HonorQualifiedNetworksService service = new HonorQualifiedNetworksService();
++        assert service.onCreateNetworkAvailabilityProvider(-1) == null;
++        assert service.onCreateNetworkAvailabilityProvider(2) == null;
++        SubscriptionManager.slotCount = 1;
++        assert service.onCreateNetworkAvailabilityProvider(1) == null;
++        SubscriptionManager.slotCount = 2;
++        var a = service.onCreateNetworkAvailabilityProvider(0);
++        var b = service.onCreateNetworkAvailabilityProvider(1);
++        MsgPayload payload = new MsgPayload();
++        for (int[] bad : new int[][]{null, {}, {0}, {0, 64}, {0, 64, 2, 0},
++                {0, 64, 3}, {0, 17, 2}, {0, 512, 2}, {0, 64 | 512, 2}}) {
++            payload.nDatas = bad;
++            second.indication.unsolCommMsgInd(0, 1501, payload);
++        }
++        Looper.drain();
++        assert service.events.isEmpty();
++        payload.nDatas = new int[]{1, 64, 2, 1};
++        second.indication.unsolCommMsgInd(0, 1501, payload);
++        payload.nDatas = new int[]{0, 64, 1, 1, 2};
++        first.indication.unsolCommMsgInd(0, 1501, payload);
++        payload.nDatas = new int[]{0, 64, 1};
++        second.indication.unsolCommMsgInd(0, 1501, payload);
++        Looper.drain();
++        assert service.events.equals(List.of(new Update(1, 64, List.of(5, 3)),
++                new Update(0, 64, List.of(3, 5)), new Update(1, 64, List.of(3))));
++        service.events.clear();
++        a.close();
++        first.indication.unsolCommMsgInd(0, 1501, payload);
++        second.die();
++        Looper.drain();
++        assert service.events.equals(List.of(new Update(1, 64, List.of())));
++        b.close();
 +    }
 +}
 diff --git a/tests/host/com/android/internal/telephony/honor/HonorManagedDataExcursionHostTest.java b/tests/host/com/android/internal/telephony/honor/HonorManagedDataExcursionHostTest.java
@@ -23995,6 +24111,76 @@ index 0000000000000000000000000000000000000000..d33d3c847f8248baa1d9b92ce4549a4d
 @@ -0,0 +1 @@
 +package vendor.honor.hardware.hnradio;public final class VsimEvent {}
 \ No newline at end of file
+diff --git a/tests/host/ims-routing-fixtures/android/telephony/AccessNetworkConstants.java b/tests/host/ims-routing-fixtures/android/telephony/AccessNetworkConstants.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..1cd35302ad1a282408f48983ae5b807c6de57bb5
+--- /dev/null
++++ b/tests/host/ims-routing-fixtures/android/telephony/AccessNetworkConstants.java
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: Apache-2.0
++package android.telephony;
++
++public final class AccessNetworkConstants {
++    public static final class AccessNetworkType {
++        public static final int UNKNOWN = 0, EUTRAN = 3, IWLAN = 5;
++    }
++}
+diff --git a/tests/host/ims-routing-fixtures/android/telephony/SubscriptionManager.java b/tests/host/ims-routing-fixtures/android/telephony/SubscriptionManager.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dd7efa4c0175c311d5c85020dfcb76648495045
+--- /dev/null
++++ b/tests/host/ims-routing-fixtures/android/telephony/SubscriptionManager.java
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: Apache-2.0
++package android.telephony;
++
++public final class SubscriptionManager {
++    public static int slotCount = 2;
++    public static boolean isValidSlotIndex(int slot) {
++        return slot >= 0 && slot < slotCount;
++    }
++}
+diff --git a/tests/host/ims-routing-fixtures/android/telephony/data/ApnSetting.java b/tests/host/ims-routing-fixtures/android/telephony/data/ApnSetting.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..d37b87839a2b3244ecfe44dc16bd213e9bf43906
+--- /dev/null
++++ b/tests/host/ims-routing-fixtures/android/telephony/data/ApnSetting.java
+@@ -0,0 +1,6 @@
++// SPDX-License-Identifier: Apache-2.0
++package android.telephony.data;
++
++public final class ApnSetting {
++    public static final int TYPE_IMS = 64;
++}
+diff --git a/tests/host/ims-routing-fixtures/android/telephony/data/QualifiedNetworksService.java b/tests/host/ims-routing-fixtures/android/telephony/data/QualifiedNetworksService.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..d77f0270e3c4778f04a4e130b60af378f2d22242
+--- /dev/null
++++ b/tests/host/ims-routing-fixtures/android/telephony/data/QualifiedNetworksService.java
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: Apache-2.0
++package android.telephony.data;
++
++import android.content.Context;
++import com.android.phone.PhoneGlobals;
++import java.util.ArrayList;
++import java.util.List;
++
++public abstract class QualifiedNetworksService {
++    public record Update(int slot, int apn, List<Integer> networks) {}
++    public final List<Update> events = new ArrayList<>();
++    public Context getApplicationContext() { return PhoneGlobals.getInstance(); }
++    public abstract NetworkAvailabilityProvider onCreateNetworkAvailabilityProvider(int slot);
++
++    public abstract class NetworkAvailabilityProvider implements AutoCloseable {
++        private final int slot;
++        public NetworkAvailabilityProvider(int slot) { this.slot = slot; }
++        public final void updateQualifiedNetworkTypes(int apn, List<Integer> networks) {
++            events.add(new Update(slot, apn, List.copyOf(networks)));
++        }
++        public abstract void close();
++    }
++}
 diff --git a/tests/host/knownblank-restore-fixtures/android/app/Application.java b/tests/host/knownblank-restore-fixtures/android/app/Application.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..f0ea9c408c1949587ce71b13ba8f7cde4ec617b6
@@ -28186,7 +28372,7 @@ index 0000000000000000000000000000000000000000..06564ce774d414e8a3d58277e5f728b9
 + subprocess.run([os.environ.get('MTK_ASSIST_JAVA','java'),'-cp',tmp,'com.android.internal.telephony.honor.HnCallPolicyJournalTest'],check=True)
 diff --git a/tests/host/run-hnradio-broker-tests.sh b/tests/host/run-hnradio-broker-tests.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..7650b04c70ed2a77c4d54a2775a720376d202e34
+index 0000000000000000000000000000000000000000..22148dce18ee599cb938ce42e99f6c4b18927e21
 --- /dev/null
 +++ b/tests/host/run-hnradio-broker-tests.sh
 @@ -0,0 +1,14 @@
@@ -28195,10 +28381,10 @@ index 0000000000000000000000000000000000000000..7650b04c70ed2a77c4d54a2775a72037
 +project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 +output="$(mktemp -d)"
 +trap 'rm -rf "$output"' EXIT
-+sources=(HonorRadioCommBroker HonorCommRequests HonorCallQosCodec SepOwnerReconnect LpaOperationLease SepMuxJournal SharedSlotRouteTrial EuiccReadiness MtkSimTypeQuery LpaRecoveryFence SepMuxTrial SepMuxAdmission RecoverySimPower PhysicalSimEvidence SepMuxRouteAdoption LpaLeaseServiceLifetime)
++sources=(HonorRadioCommBroker HonorQualifiedNetworksService HonorCommRequests HonorCallQosCodec SepOwnerReconnect LpaOperationLease SepMuxJournal SharedSlotRouteTrial EuiccReadiness MtkSimTypeQuery LpaRecoveryFence SepMuxTrial SepMuxAdmission RecoverySimPower PhysicalSimEvidence SepMuxRouteAdoption LpaLeaseServiceLifetime)
 +files=()
 +for source in "${sources[@]}"; do files+=("$project/src/com/android/internal/telephony/honor/$source.java"); done
-+mapfile -t fixtures < <(find "$project/tests/host/hnradio-broker-fixtures" -type f -name '*.java')
++mapfile -t fixtures < <(find "$project/tests/host/hnradio-broker-fixtures" "$project/tests/host/ims-routing-fixtures" -type f -name '*.java')
 +"${HNRADIO_JAVAC:-javac}" --release 17 -d "$output" "${files[@]}" "${fixtures[@]}" "$project/tests/host/com/android/internal/telephony/honor/HonorRadioCommBrokerHostTest.java" "$project/tests/host/com/android/internal/telephony/honor/HonorCommRequestsTest.java" "$project/tests/host/com/android/internal/telephony/honor/HonorImsRoutingHostTest.java"
 +"${HNRADIO_JAVA:-java}" -cp "$output" com.android.internal.telephony.honor.HonorRadioCommBrokerHostTest
 +
