@@ -81,15 +81,15 @@
     },
     {
       "path": "frameworks/opt/telephony",
-      "revision": "b4a0372479789a0e1e75935788c4bb7c5765312f",
-      "tree": "5ba44d7f0bca752f35c2aeb5a8231b0a50080a7a",
+      "revision": "3723d19b69865d53d0eb52cab6214917e27ceac3",
+      "tree": "5ae9cee7bc4bbc86096d48d9d987e2c6d1882a68",
       "base_revision": "3e3411c08a55b32f42dd5d7cbcd10bc33c12f705",
       "patch": "frameworks_opt_telephony.patch",
-      "patch_sha256": "bc18879927aee832efcc6465c06d614457eff7639f4075a706d17022120debd5",
+      "patch_sha256": "62ea19fa983280a7f4d3852c52d3a36f1dffa33dbc11835bcbd8b533443b2896",
       "patch_tree_verified": true,
       "remote_url": "https://github.com/LineageOS/android_frameworks_opt_telephony",
-      "target_snapshot_revision": "b4a0372479789a0e1e75935788c4bb7c5765312f",
-      "target_snapshot_tree": "5ba44d7f0bca752f35c2aeb5a8231b0a50080a7a"
+      "target_snapshot_revision": "3723d19b69865d53d0eb52cab6214917e27ceac3",
+      "target_snapshot_tree": "5ae9cee7bc4bbc86096d48d9d987e2c6d1882a68"
     },
     {
       "path": "hardware/interfaces",
