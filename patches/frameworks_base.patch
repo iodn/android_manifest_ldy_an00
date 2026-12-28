@@ -13850,10 +13850,18 @@ index cda465c8f298f4956ec1081f9e8ddecb08b60fa2..ce7044599b9842853b13c31a9550b5dc
      public static boolean isPsOnlyTech(int radioTechnology) {
          return radioTechnology == RIL_RADIO_TECHNOLOGY_LTE
 diff --git a/telephony/java/android/telephony/data/DataService.java b/telephony/java/android/telephony/data/DataService.java
-index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..41a4fa5d4faede87f9a1919f6f68aa9b3037214a 100644
+index 8dc46de7f44931d03bfd7494ced8b0bd7b17b2ce..c9e74d371b89da25fb58bdbdff714ca52bdc8fa5 100644
 --- a/telephony/java/android/telephony/data/DataService.java
 +++ b/telephony/java/android/telephony/data/DataService.java
-@@ -777,7 +777,7 @@ public abstract class DataService extends Service {
+@@ -764,6 +764,7 @@ public abstract class DataService extends Service {
+ 
+             switch (message.what) {
+                 case DATA_SERVICE_CREATE_DATA_SERVICE_PROVIDER:
++                    if (serviceProvider != null) break;
+                     serviceProvider = onCreateDataServiceProvider(message.arg1);
+                     if (serviceProvider != null) {
+                         mServiceMap.put(slotIndex, serviceProvider);
+@@ -777,7 +778,7 @@ public abstract class DataService extends Service {
                      break;
                  case DATA_SERVICE_REMOVE_ALL_DATA_SERVICE_PROVIDERS:
                      for (int i = 0; i < mServiceMap.size(); i++) {
