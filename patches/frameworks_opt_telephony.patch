@@ -1411,6 +1411,27 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
      }
  
      /**
+diff --git a/src/java/com/android/internal/telephony/data/DataNetwork.java b/src/java/com/android/internal/telephony/data/DataNetwork.java
+index 4d85b5f6eafca496ea762636e00e8bf32c81eb27..aa907c4f2bf32976a5b1b102f43c7221f4dedb41 100644
+--- a/src/java/com/android/internal/telephony/data/DataNetwork.java
++++ b/src/java/com/android/internal/telephony/data/DataNetwork.java
+@@ -1895,6 +1895,16 @@ public class DataNetwork extends StateMachine {
+                     }
+ 
+                     int tearDownReason = msg.arg1;
++                    // A call can arrive after the recovery callback was queued. Leave other
++                    // pending requests (including airplane mode and shutdown) in the queue.
++                    if (tearDownReason == TEAR_DOWN_REASON_DATA_STALL
++                            && DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)) {
++                        if (mTearDownReason == tearDownReason) {
++                            mTearDownReason = TEAR_DOWN_REASON_NONE;
++                        }
++                        logl("Skip queued data stall teardown during a call on the other SIM");
++                        break;
++                    }
+ 
+                     removeMessages(EVENT_TEAR_DOWN_NETWORK);
+                     removeDeferredMessages(EVENT_TEAR_DOWN_NETWORK);
 diff --git a/src/java/com/android/internal/telephony/data/DataSettingsManager.java b/src/java/com/android/internal/telephony/data/DataSettingsManager.java
 index a189a22ec4587fa2205906cb9cc26c293350b3a3..ccf8f5a217b0c76c5e687555c965ae5c7d26713a 100644
 --- a/src/java/com/android/internal/telephony/data/DataSettingsManager.java
@@ -1454,6 +1475,73 @@ index a189a22ec4587fa2205906cb9cc26c293350b3a3..ccf8f5a217b0c76c5e687555c965ae5c
          }
  
          // mobile data policy : auto data switch
+diff --git a/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java b/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
+index 395be259bfbff1d97c73e12615eba69f7bd1ee97..87488b28a605082b2a47d81a763da293efda8ed9 100644
+--- a/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
++++ b/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
+@@ -17,6 +17,8 @@
+ package com.android.internal.telephony.data;
+ 
+ import static android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE;
++import static android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_CROSS_SIM;
++import static android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_IWLAN;
+ 
+ import android.annotation.CallbackExecutor;
+ import android.annotation.ElapsedRealtimeLong;
+@@ -47,6 +49,7 @@ import android.util.LocalLog;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.telephony.Phone;
++import com.android.internal.telephony.PhoneConfigurationManager;
+ import com.android.internal.telephony.PhoneConstants;
+ import com.android.internal.telephony.PhoneFactory;
+ import com.android.internal.telephony.data.DataConfigManager.DataConfigManagerCallback;
+@@ -947,6 +950,11 @@ public class DataStallRecoveryManager extends Handler {
+             return false;
+         }
+ 
++        if (isPeerCallBlockingRecovery(mPhone)) {
++            logl("Defer data stall recovery during a call on the other SIM");
++            return false;
++        }
++
+         // Skip recovery if it can cause a call to drop
+         if (!isPhoneStateIdle() && getRecoveryAction() > RECOVERY_ACTION_CLEANUP) {
+             logl("skip data stall recovery as there is an active call");
+@@ -977,6 +985,33 @@ public class DataStallRecoveryManager extends Handler {
+         return true;
+     }
+ 
++    /**
++     * Losing packet service while the peer owns the shared radio is not a data stall.
++     * Use the current cellular slot pair, not the number of active SIMs or IMS registrations.
++     */
++    static boolean isPeerCallBlockingRecovery(Phone dataPhone) {
++        for (Phone peer : PhoneFactory.getPhones()) {
++            if (peer.getPhoneId() == dataPhone.getPhoneId()
++                    || peer.getState() == PhoneConstants.State.IDLE) continue;
++
++            Phone ims = peer.getImsPhone();
++            if (ims != null && ims.getState() != PhoneConstants.State.IDLE
++                    && peer.getCallTracker().getState() == PhoneConstants.State.IDLE) {
++                int tech = ims.getImsRegistrationTech();
++                // A cross-SIM call depends on this data connection, even on dual-active devices.
++                if (tech == REGISTRATION_TECH_CROSS_SIM) return true;
++                if (tech == REGISTRATION_TECH_IWLAN) continue;
++            }
++
++            Set<Integer> slots = PhoneConfigurationManager.getInstance()
++                    .getSlotsSupportingSimultaneousCellularCalls();
++            if (!slots.contains(dataPhone.getPhoneId()) || !slots.contains(peer.getPhoneId())) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     /**
+      * Checks if any network scan is currently started on any of the available phones.
+      *
 diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
 index 6d2e77d643659465a33645bb84126d973a80ca6d..2e10f9cb0aa3bdf58122d5e2c6fedc15f68acade 100644
 --- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
@@ -8242,6 +8330,67 @@ index ce838771c13de9128d27adaf4ab59e948025d811..cf7294391e9839bdf484fb34a7c9682b
      @Test
      public void testUpdateDataEnabledAndNotifyOverride() throws Exception {
          // Mock another DDS phone.
+diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
+index 0552d2fd1949e024a4e0a92806ca98efa94e373b..17ca5d99755fa8fc46cccb78778bd123a120cad3 100644
+--- a/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
++++ b/tests/telephonytests/src/com/android/internal/telephony/data/DataStallRecoveryManagerTest.java
+@@ -44,7 +44,9 @@ import android.test.mock.MockContentResolver;
+ import android.testing.AndroidTestingRunner;
+ import android.testing.TestableLooper;
+ 
++import com.android.internal.telephony.Phone;
+ import com.android.internal.telephony.PhoneConstants;
++import com.android.internal.telephony.PhoneFactory;
+ import com.android.internal.telephony.TelephonyTest;
+ import com.android.internal.telephony.data.DataNetworkController.DataNetworkControllerCallback;
+ import com.android.internal.telephony.data.DataSettingsManager.DataSettingsManagerCallback;
+@@ -226,6 +228,46 @@ public class DataStallRecoveryManagerTest extends TelephonyTest {
+         processAllMessages();
+     }
+ 
++    @Test
++    public void testPeerCallProtectsDataUntilHangup() throws Exception {
++        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
++        doReturn(PhoneConstants.State.IDLE).when(mPhone).getState();
++        doReturn(PhoneConstants.State.RINGING).when(mPhone2).getState();
++        doReturn(Set.of()).when(mPhoneConfigurationManager)
++                .getSlotsSupportingSimultaneousCellularCalls();
++        doReturn(mSignalStrength).when(mPhone).getSignalStrength();
++        doReturn(3).when(mSignalStrength).getLevel();
++        sendValidationStatusCallback(NetworkAgent.VALIDATION_STATUS_VALID);
++        sendOnInternetDataNetworkCallback(true);
++        mDataStallRecoveryManager.setRecoveryAction(
++                DataStallRecoveryManager.RECOVERY_ACTION_CLEANUP);
++
++        sendValidationStatusCallback(NetworkAgent.VALIDATION_STATUS_NOT_VALID);
++        processAllMessages();
++        verify(mDataStallRecoveryManagerCallback, never()).onDataStallReestablishInternet();
++        doReturn(PhoneConstants.State.OFFHOOK).when(mPhone2).getState();
++        mDataStallRecoveryManager.sendEmptyMessage(2 /* EVENT_DO_RECOVERY */);
++        processAllMessages();
++        verify(mDataStallRecoveryManagerCallback, never()).onDataStallReestablishInternet();
++        verify(mSST, never()).powerOffRadioSafely();
++        verify(mPhone, never()).rebootModem(any());
++
++        doReturn(PhoneConstants.State.IDLE).when(mPhone2).getState();
++        assertThat(DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)).isFalse();
++    }
++
++    @Test
++    public void testCurrentCellularPairRequiredForSimultaneousCalls() throws Exception {
++        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
++        doReturn(PhoneConstants.State.OFFHOOK).when(mPhone2).getState();
++        doReturn(Set.of(0, 1)).when(mPhoneConfigurationManager)
++                .getSlotsSupportingSimultaneousCellularCalls();
++        assertThat(DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)).isFalse();
++        doReturn(Set.of(1)).when(mPhoneConfigurationManager)
++                .getSlotsSupportingSimultaneousCellularCalls();
++        assertThat(DataStallRecoveryManager.isPeerCallBlockingRecovery(mPhone)).isTrue();
++    }
++
+     @Test
+     public void testRecoveryStepPDPReset() throws Exception {
+         sendValidationStatusCallback(NetworkAgent.VALIDATION_STATUS_VALID);
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java b/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
 index 0ebb1f3d16bdacde03edf492bcba9a9679ac5a1d..f9274e40e11f388062242000619cd4b4dd69ec7e 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/data/PhoneSwitcherTest.java
