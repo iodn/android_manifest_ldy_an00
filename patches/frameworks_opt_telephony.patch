@@ -1704,7 +1704,7 @@ index f7ca9f723ce16bda458510216c35d1111fdcac55..0f1a2af27a76854ef97784f16c1aa5a2
  
      /**
 diff --git a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
-index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fbd1b4064a 100644
+index 66c732efb43abd8a5223032b85344fbe8a19d64c..2963bfccb44a8d25b98c845679ebd5148168dfa9 100644
 --- a/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
 +++ b/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
 @@ -55,16 +55,17 @@ public class SimultaneousCallingTracker {
@@ -1818,11 +1818,14 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fb
          mVoiceCapablePhoneMap.clear();
      }
  
-@@ -351,11 +351,13 @@ public class SimultaneousCallingTracker {
+@@ -350,12 +350,16 @@ public class SimultaneousCallingTracker {
+ 
          // Generate a map of phone slots that corresponds to valid and voice capable subscriptions:
          Phone[] allPhones = PhoneFactory.getPhones();
++        // PhoneFactory retains deactivated phones for a later return to multi-SIM mode.
++        int activeModems = mPhoneConfigurationManager.getPhoneCount();
          for (Phone phone : allPhones) {
-+            if (phone == null) continue;
++            if (phone == null || phone.getPhoneId() >= activeModems) continue;
              int subId = phone.getSubId();
 +            if (!SubscriptionManager.isUsableSubIdValue(subId)) continue;
              SubscriptionInfo subInfo =
@@ -1833,7 +1836,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fb
                      && subInfo.getServiceCapabilities()
                              .contains(SubscriptionManager.SERVICE_CAPABILITY_VOICE)) {
                  Log.v(LOG_TAG, "generateVoiceCapablePhoneMapBasedOnUserAssociation: adding "
-@@ -380,13 +382,13 @@ public class SimultaneousCallingTracker {
+@@ -380,13 +384,13 @@ public class SimultaneousCallingTracker {
          return userAssociationPhoneMap;
      }
  
@@ -1850,7 +1853,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fb
                      new HashSet<>(phoneMap.get(phone)));
          }
  
-@@ -404,20 +406,20 @@ public class SimultaneousCallingTracker {
+@@ -404,20 +408,20 @@ public class SimultaneousCallingTracker {
                      for (Phone phone2 : phoneMap.keySet()) {
                          if (phone.getPhoneId() == phone2.getPhoneId()) { continue; }
                          if (!phonesSupportSimultaneousCallingViaCellularOrWlan(phone, phone2)) {
@@ -1874,7 +1877,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fb
                      }
                  }
              }
-@@ -455,33 +457,37 @@ public class SimultaneousCallingTracker {
+@@ -455,33 +459,38 @@ public class SimultaneousCallingTracker {
                  phonesSupportCellularSimultaneousCalling(phone1, phone2);
      }
  
@@ -1896,19 +1899,20 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fb
 -                for (Phone p : mSimultaneousCallPhoneSupportMap.get(phoneId)) {
 -                    supportedSubscriptionIds.add(p.getSubId());
 +    // A slot can be removed or reused between a modem update and a Telecom query.
-+    private static int currentSubId(Phone phone) {
-+        return PhoneFactory.getPhone(phone.getPhoneId()) == phone
++    private static int currentSubId(Phone phone, int activeModems) {
++        return phone.getPhoneId() < activeModems && PhoneFactory.getPhone(phone.getPhoneId()) == phone
 +                ? phone.getSubId() : SubscriptionManager.INVALID_SUBSCRIPTION_ID;
 +    }
 +
 +    private Map<Integer, Set<Integer>> getCurrentSubscriptionPairs() {
 +        Map<Integer, Set<Integer>> result = new HashMap<>();
++        int activeModems = mPhoneConfigurationManager.getPhoneCount();
 +        for (Map.Entry<Phone, Set<Phone>> entry : mSimultaneousCallPhoneSupportMap.entrySet()) {
-+            int subId = currentSubId(entry.getKey());
++            int subId = currentSubId(entry.getKey(), activeModems);
 +            if (!SubscriptionManager.isUsableSubIdValue(subId)) continue;
 +            Set<Integer> peers = new HashSet<>(3);
 +            for (Phone phone : entry.getValue()) {
-+                int peer = currentSubId(phone);
++                int peer = currentSubId(phone, activeModems);
 +                if (peer != subId && SubscriptionManager.isUsableSubIdValue(peer)) {
 +                    peers.add(peer);
                  }
@@ -1935,7 +1939,7 @@ index 66c732efb43abd8a5223032b85344fbe8a19d64c..65eb638610874976feab9b4b33c622fb
          }
      }
  
-@@ -495,11 +501,11 @@ public class SimultaneousCallingTracker {
+@@ -495,11 +504,11 @@ public class SimultaneousCallingTracker {
          return AccessNetworkConstants.TRANSPORT_TYPE_INVALID;
      }
  
@@ -9111,10 +9115,10 @@ index c668481eafa453fabac17929bcd7e353b4137cb2..074c3b0b6056443b506aa4ab7958637a
      public void registerForInCallVoicePrivacyOn(Handler h, int what, Object obj) {
  
 diff --git a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
-index a5f35794324ac3f421c8a5aee764e58aa8c5726c..20943fdf1f03980c3284802d4978c663ae3850e4 100644
+index a5f35794324ac3f421c8a5aee764e58aa8c5726c..41aa87bc5c9be943e1ca219e24d90bfa63b15acc 100644
 --- a/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
 +++ b/tests/telephonytests/src/com/android/internal/telephony/SimultaneousCallingTrackerTest.java
-@@ -212,6 +212,58 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
+@@ -212,6 +212,62 @@ public class SimultaneousCallingTrackerTest extends TelephonyTest {
          processAllMessages();
      }
  
@@ -9140,6 +9144,10 @@ index a5f35794324ac3f421c8a5aee764e58aa8c5726c..20943fdf1f03980c3284802d4978c663
 +        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(10).isEmpty());
 +        updateSubId(mPhone1, 11);
 +        assertEquals(Set.of(11), mSct.getSubIdsSupportingSimultaneousCalling(10));
++
++        doReturn(1).when(mTelephonyManager).getActiveModemCount();
++        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(10).isEmpty());
++        doReturn(2).when(mTelephonyManager).getActiveModemCount();
 +
 +        replaceInstance(PhoneFactory.class, "sPhones", null, new Phone[]{mPhone, mPhone2});
 +        assertTrue(mSct.getSubIdsSupportingSimultaneousCalling(10).isEmpty());
