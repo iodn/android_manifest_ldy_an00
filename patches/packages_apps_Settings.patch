@@ -731,7 +731,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..18ff32c5550a5e9b21e403278518f440
  
      @Override
 diff --git a/src/com/android/settings/biometrics/face/FaceSettings.java b/src/com/android/settings/biometrics/face/FaceSettings.java
-index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..e5aeba7ff4535927631a1bbf71aee82636a0a9ad 100644
+index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..d61380e09cbef45aba1bb1f8791cf449ccf4f9bf 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettings.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettings.java
 @@ -79,6 +79,7 @@ public class FaceSettings extends DashboardFragment {
@@ -742,6 +742,15 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..e5aeba7ff4535927631a1bbf71aee826
      private static final String KEY_RE_ENROLL_FACE = "re_enroll_face_unlock";
      private static final String KEY_BIOMETRICS_SUCCESSFULLY_AUTHENTICATED =
              "biometrics_successfully_authenticated";
+@@ -106,7 +107,7 @@ public class FaceSettings extends DashboardFragment {
+     private DevicePolicyManager mDevicePolicyManager;
+     private int mUserId;
+     private int mSensorId = -1;
+-    private long mChallenge = 0;
++    private long mChallenge = -1L;
+     private byte[] mToken;
+     private FaceSettingsAttentionPreferenceController mAttentionController;
+     private FaceSettingsRemoveButtonPreferenceController mRemoveController;
 @@ -123,13 +124,15 @@ public class FaceSettings extends DashboardFragment {
      private FaceFeatureProvider mFaceFeatureProvider;
  
@@ -771,6 +780,15 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..e5aeba7ff4535927631a1bbf71aee826
      }
  
      @Override
+@@ -200,7 +206,7 @@ public class FaceSettings extends DashboardFragment {
+             // only allow these extras when called internally by Settings
+             mToken = getIntent().getByteArrayExtra(KEY_TOKEN);
+             mSensorId = getIntent().getIntExtra(BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, -1);
+-            mChallenge = getIntent().getLongExtra(BiometricEnrollBase.EXTRA_KEY_CHALLENGE, 0L);
++            mChallenge = getIntent().getLongExtra(BiometricEnrollBase.EXTRA_KEY_CHALLENGE, -1L);
+             mUserId = getIntent().getIntExtra(Intent.EXTRA_USER_ID, UserHandle.myUserId());
+         }
+ 
 @@ -302,7 +308,11 @@ public class FaceSettings extends DashboardFragment {
  
          if (savedInstanceState != null) {
@@ -843,7 +861,52 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..e5aeba7ff4535927631a1bbf71aee826
                  if (resultCode == ConfirmDeviceCredentialActivity.BIOMETRIC_LOCKOUT_ERROR_RESULT) {
                      IdentityCheckBiometricErrorDialog
                              .showBiometricErrorDialogAndFinishActivityOnDismiss(getActivity(),
-@@ -453,40 +476,28 @@ public class FaceSettings extends DashboardFragment {
+@@ -420,73 +443,52 @@ public class FaceSettings extends DashboardFragment {
+                 }
+             }
+         } else if (requestCode == AUTO_ADD_FACE_REQUEST) {
+-            if (mToken == null && data != null) {
+-                mToken = data.getByteArrayExtra(
+-                        ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN);
+-            }
+-            if (mToken == null) {
+-                Log.w(TAG, "Add face, null token");
+-                finish();
+-                return;
+-            }
+-
+-            if (mChallenge == -1L && data != null) {
+-                mChallenge = data.getLongExtra(EXTRA_KEY_CHALLENGE, -1L);
+-            }
+-            if (mChallenge == -1L) {
+-                Log.w(TAG, "Add face, invalid challenge");
++            if ((resultCode != RESULT_FINISHED && resultCode != RESULT_OK) || data == null) {
+                 finish();
+                 return;
+             }
+-
+-            if (mSensorId == -1 && data != null) {
+-                mSensorId = data.getIntExtra(BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, -1);
+-            }
+-            if (mSensorId == -1) {
+-                Log.w(TAG, "Add face, invalid sensor id");
++            final byte[] token = data.getByteArrayExtra(
++                    ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN);
++            final long challenge = data.getLongExtra(EXTRA_KEY_CHALLENGE, -1L);
++            final int sensorId = data.getIntExtra(BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, -1);
++            if (token == null || token.length == 0 || sensorId < 0
++                    || challenge == -1L || challenge == 0L) {
++                Log.w(TAG, "Add face, incomplete enrollment result");
+                 finish();
+                 return;
+             }
+ 
++            mConfirmingPassword = false;
++            mToken = token;
++            mSensorId = sensorId;
++            mChallenge = challenge;
+             final boolean hasEnrolled = mFaceManager.hasEnrolledTemplates(mUserId);
+             updateFaceAddAndRemovePreference(hasEnrolled);
          }
      }
  
@@ -889,6 +952,19 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..e5aeba7ff4535927631a1bbf71aee826
              startActivityForResult(intent, AUTO_ADD_FACE_REQUEST);
          }
      }
+@@ -498,10 +500,10 @@ public class FaceSettings extends DashboardFragment {
+         if (!mEnrollController.isClicked() && !getActivity().isChangingConfigurations()
+                 && !mConfirmingPassword) {
+             // Revoke challenge and finish
+-            if (mToken != null) {
++            if (mToken != null && mSensorId >= 0 && mChallenge != -1L && mChallenge != 0L) {
+                 mFaceManager.revokeChallenge(mSensorId, mUserId, mChallenge);
+-                mToken = null;
+             }
++            mToken = null;
+             // Let parent "Face & Fingerprint Unlock" can use this error code to close itself.
+             setResult(RESULT_TIMEOUT);
+             finish();
 diff --git a/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
 index 1c3653e152c98443bf95addbfb8187404d28c6cc..4d267def6a63c04826cd6f3be6df2fa32229fa79 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
@@ -6638,10 +6714,10 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..ea430da7c9f45a101cd2e607dc543da9
  }
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..4cce8a1d8dab21b2df567efbc65ba5e896778def
+index 0000000000000000000000000000000000000000..697bcfa5fcc757727df14b66b955ac5a78162661
 --- /dev/null
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,237 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -6654,6 +6730,9 @@ index 0000000000000000000000000000000000000000..4cce8a1d8dab21b2df567efbc65ba5e8
 +import static com.android.settings.biometrics.BiometricEnrollBase.BIOMETRIC_AUTH_REQUEST;
 +import static com.android.settings.biometrics.BiometricEnrollBase.CHOOSE_LOCK_GENERIC_REQUEST;
 +import static com.android.settings.biometrics.BiometricEnrollBase.CONFIRM_REQUEST;
++import static com.android.settings.biometrics.BiometricEnrollBase.EXTRA_KEY_CHALLENGE;
++import static com.android.settings.biometrics.BiometricEnrollBase.EXTRA_KEY_SENSOR_ID;
++import static com.android.settings.biometrics.BiometricEnrollBase.RESULT_FINISHED;
 +
 +import static com.google.common.truth.Truth.assertThat;
 +
@@ -6714,6 +6793,62 @@ index 0000000000000000000000000000000000000000..4cce8a1d8dab21b2df567efbc65ba5e8
 +        verify(keyguard).setEnabled(false);
 +        verify(enroll).setVisible(true);
 +        verify(remove).setVisible(false);
++    }
++
++    private static FaceSettings awaitingEnrollment() {
++        FaceSettings settings = spy(new FaceSettings());
++        ReflectionHelpers.setField(settings, "mConfirmingPassword", true);
++        ReflectionHelpers.setField(settings, "mFaceManager", mock(FaceManager.class));
++        ReflectionHelpers.setField(settings, "mFaceEnrolledCategory", mock(PreferenceCategory.class));
++        ReflectionHelpers.setField(settings, "mFaceEnrollButton", mock(Preference.class));
++        ReflectionHelpers.setField(settings, "mFaceRemoveButton", mock(Preference.class));
++        ReflectionHelpers.setField(settings, "mEnrollButton", mock(Preference.class));
++        ReflectionHelpers.setField(settings, "mRemoveButton", mock(Preference.class));
++        return settings;
++    }
++
++    private static Intent enrollmentResult() {
++        return new Intent()
++                .putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[] {1})
++                .putExtra(EXTRA_KEY_CHALLENGE, 1234L)
++                .putExtra(EXTRA_KEY_SENSOR_ID, 7);
++    }
++
++    @Test
++    public void firstEnrollmentFinished_keepsReturnedChallengeForRevocation() {
++        FaceSettings settings = awaitingEnrollment();
++        int request = ReflectionHelpers.getStaticField(FaceSettings.class, "AUTO_ADD_FACE_REQUEST");
++
++        settings.onActivityResult(request, RESULT_FINISHED, enrollmentResult());
++
++        assertThat((long) ReflectionHelpers.getField(settings, "mChallenge")).isEqualTo(1234L);
++        assertThat((int) ReflectionHelpers.getField(settings, "mSensorId")).isEqualTo(7);
++        assertThat((boolean) ReflectionHelpers.getField(settings, "mConfirmingPassword")).isFalse();
++        verify(settings, never()).finish();
++    }
++
++    @Test
++    public void firstEnrollmentCanceled_ignoresExtrasAndExits() {
++        FaceSettings settings = awaitingEnrollment();
++        int request = ReflectionHelpers.getStaticField(FaceSettings.class, "AUTO_ADD_FACE_REQUEST");
++
++        settings.onActivityResult(request, RESULT_CANCELED, enrollmentResult());
++
++        verify(settings).finish();
++        assertThat((byte[]) ReflectionHelpers.getField(settings, "mToken")).isNull();
++    }
++
++    @Test
++    public void firstEnrollmentMissingChallenge_discardsIncompleteResult() {
++        FaceSettings settings = awaitingEnrollment();
++        int request = ReflectionHelpers.getStaticField(FaceSettings.class, "AUTO_ADD_FACE_REQUEST");
++        Intent result = enrollmentResult();
++        result.removeExtra(EXTRA_KEY_CHALLENGE);
++
++        settings.onActivityResult(request, RESULT_FINISHED, result);
++
++        verify(settings).finish();
++        assertThat((byte[]) ReflectionHelpers.getField(settings, "mToken")).isNull();
 +    }
 +
 +    @Test
