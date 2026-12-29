@@ -1220,7 +1220,7 @@ index d8205339c67ec3337ce4c005074e6cec30c6ac4e..11da178547401e0bc193a5c7ae4e0a08
          } else {
              return AVAILABLE;
 diff --git a/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java
-index e64327c61931e0918b772440f850470576066565..01331775a65a80c434c383a33d68965b886da1df 100644
+index e64327c61931e0918b772440f850470576066565..644cd585d38b93fe33f84ee91468b3be91034776 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java
 @@ -65,6 +65,9 @@ public class FaceSettingsFooterPreferenceController extends BasePreferenceContro
@@ -1233,6 +1233,20 @@ index e64327c61931e0918b772440f850470576066565..01331775a65a80c434c383a33d68965b
          if (screen.getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_FACE)) {
              addAuthenticatorsRegisteredCallback(screen.getContext());
          } else {
+@@ -94,11 +97,11 @@ public class FaceSettingsFooterPreferenceController extends BasePreferenceContro
+         } else if (mIsFaceStrong) {
+             footerRes = isAttentionSupported
+                     ? featureProvider.getSettingPageFooterDescriptionClass3()
+-                    : R.string.security_settings_face_settings_footer_attention_not_supported;
++                    : R.string.security_settings_face_settings_footer_class3_attention_not_supported;
+         } else {
+             footerRes = isAttentionSupported
+                     ? R.string.security_settings_face_settings_footer
+-                    : R.string.security_settings_face_settings_footer_class3_attention_not_supported;
++                    : R.string.security_settings_face_settings_footer_attention_not_supported;
+         }
+         preference.setTitle(AnnotationSpan.linkify(
+                 mContext.getText(footerRes), linkInfo));
 @@ -124,6 +127,9 @@ public class FaceSettingsFooterPreferenceController extends BasePreferenceContro
  
      private void addAuthenticatorsRegisteredCallback(Context context) {
@@ -6949,10 +6963,17 @@ index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae3
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceControllerTest.java
-index f4896e483356be146d692698d2bf76f6d9fa8c38..ac60c1c3b4f2f8dab91b22d28a20fb51192882c9 100644
+index f4896e483356be146d692698d2bf76f6d9fa8c38..62dd05870b2e3d4bf79b8b453351600afd9864b0 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceControllerTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceControllerTest.java
-@@ -34,8 +34,6 @@ import android.hardware.face.FaceSensorPropertiesInternal;
+@@ -28,14 +28,13 @@ import static org.robolectric.Shadows.shadowOf;
+ import android.app.Application;
+ import android.content.Context;
+ import android.content.pm.PackageManager;
++import android.content.res.Resources;
+ import android.hardware.face.FaceManager;
+ import android.hardware.face.FaceSensorProperties;
+ import android.hardware.face.FaceSensorPropertiesInternal;
  import android.hardware.face.IFaceAuthenticatorsRegisteredCallback;
  import android.os.Looper;
  import android.os.RemoteException;
@@ -6961,7 +6982,7 @@ index f4896e483356be146d692698d2bf76f6d9fa8c38..ac60c1c3b4f2f8dab91b22d28a20fb51
  
  import androidx.preference.Preference;
  import androidx.preference.PreferenceManager;
-@@ -64,8 +62,6 @@ import java.util.List;
+@@ -64,8 +63,6 @@ import java.util.List;
  public class FaceSettingsFooterPreferenceControllerTest {
      @Rule
      public final MockitoRule mMockitoRule = MockitoJUnit.rule();
@@ -6970,15 +6991,36 @@ index f4896e483356be146d692698d2bf76f6d9fa8c38..ac60c1c3b4f2f8dab91b22d28a20fb51
      private static final String PREF_KEY = "security_face_footer";
      @Mock
      private FaceManager mFaceManager;
-@@ -148,7 +144,6 @@ public class FaceSettingsFooterPreferenceControllerTest {
+@@ -148,7 +145,27 @@ public class FaceSettingsFooterPreferenceControllerTest {
      }
  
      @Test
 -    @DisableFlags(com.android.settings.flags.Flags.FLAG_BIOMETRICS_ONBOARDING_EDUCATION)
++    public void attentionUnavailable_matchesWarningToSensorStrength() throws RemoteException {
++        setupHasFaceFeature();
++        Resources resources = spy(mContext.getResources());
++        when(resources.getBoolean(R.bool.config_face_attention_supported)).thenReturn(false);
++        when(mContext.getResources()).thenReturn(resources);
++        displayFaceSettingsFooterPreferenceController();
++
++        verify(mFaceManager).addAuthenticatorsRegisteredCallback(mCaptor.capture());
++        mController.updateState(mPreference);
++        assertThat(mPreference.getTitle().toString()).isEqualTo(mContext.getString(
++                R.string.security_settings_face_settings_footer_attention_not_supported));
++
++        mCaptor.getValue().onAllAuthenticatorsRegistered(List.of(new FaceSensorPropertiesInternal(
++                0, FaceSensorProperties.STRENGTH_STRONG, 1, new ArrayList<>(),
++                FaceSensorProperties.TYPE_UNKNOWN, true, true, false)));
++        shadowOf(Looper.getMainLooper()).idle();
++        assertThat(mPreference.getTitle().toString()).isEqualTo(mContext.getString(
++                R.string.security_settings_face_settings_footer_class3_attention_not_supported));
++    }
++
++    @Test
      public void testString_faceClass3() throws RemoteException {
          setupHasFaceFeature();
          displayFaceSettingsFooterPreferenceController();
-@@ -170,6 +165,9 @@ public class FaceSettingsFooterPreferenceControllerTest {
+@@ -170,6 +187,9 @@ public class FaceSettingsFooterPreferenceControllerTest {
                  false /* resetLockoutRequiresChallenge */));
          mCaptor.getValue().onAllAuthenticatorsRegistered(props);
  
@@ -6988,7 +7030,7 @@ index f4896e483356be146d692698d2bf76f6d9fa8c38..ac60c1c3b4f2f8dab91b22d28a20fb51
          assertThat(mPreference.getTitle().toString()).isEqualTo(
                  mContext.getString(R.string.security_settings_face_settings_footer_class3));
      }
-@@ -182,6 +180,17 @@ public class FaceSettingsFooterPreferenceControllerTest {
+@@ -182,6 +202,17 @@ public class FaceSettingsFooterPreferenceControllerTest {
          verify(mFaceManager).addAuthenticatorsRegisteredCallback(any());
      }
  
