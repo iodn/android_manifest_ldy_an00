@@ -7649,6 +7649,99 @@ index 0000000000000000000000000000000000000000..ba4e9dc4d1f01590a6059ad9a81b8c3f
 +        verify(settings).finish();
 +    }
 +}
+diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/DeleteFingerprintDialogTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/DeleteFingerprintDialogTest.java
+index 7cd80d15f775ca33b8a20a7e09e9fd6e6a7cab61..0b9586e6cd63045210c7a7c7c8ecfc85bafac319 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/DeleteFingerprintDialogTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/DeleteFingerprintDialogTest.java
+@@ -16,13 +16,17 @@
+ 
+ package com.android.settings.biometrics.fingerprint;
+ 
++import static com.google.common.truth.Truth.assertThat;
++
+ import static org.mockito.Mockito.never;
+-import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.verify;
++import static org.robolectric.Shadows.shadowOf;
+ 
+ import android.app.Dialog;
+ import android.hardware.fingerprint.Fingerprint;
++import android.os.Looper;
+ 
++import androidx.appcompat.app.AlertDialog;
+ import androidx.fragment.app.Fragment;
+ import androidx.fragment.app.FragmentActivity;
+ 
+@@ -31,53 +35,53 @@ import com.android.settings.biometrics.fingerprint.FingerprintSettings
+         .FingerprintSettingsFragment.DeleteFingerprintDialog;
+ 
+ import org.junit.Before;
+-import org.junit.Ignore;
+ import org.junit.Test;
+ import org.junit.runner.RunWith;
+ import org.mockito.Mock;
+ import org.mockito.MockitoAnnotations;
++import org.robolectric.Robolectric;
+ import org.robolectric.RobolectricTestRunner;
+ import org.robolectric.annotation.Config;
+ import org.robolectric.annotation.Implementation;
+ import org.robolectric.annotation.Implements;
+-import org.robolectric.shadows.androidx.fragment.FragmentController;
++
++import java.util.concurrent.TimeUnit;
+ 
+ @RunWith(RobolectricTestRunner.class)
+ @Config(shadows = DeleteFingerprintDialogTest.ShadowFragment.class)
+ public class DeleteFingerprintDialogTest {
+ 
+-    @Mock
+-    private Fingerprint mFingerprint;
++    private final Fingerprint mFingerprint = new Fingerprint("Left thumb", 7, 0);
+     @Mock
+     private FingerprintSettingsFragment mTarget;
+ 
+-    private DeleteFingerprintDialog mFragment;
++    private AlertDialog mDialog;
+ 
+     @Before
+     public void setUp() {
+         MockitoAnnotations.initMocks(this);
+-        mFragment = spy(DeleteFingerprintDialog.newInstance(mFingerprint, mTarget));
++        FragmentActivity host = Robolectric.buildActivity(FragmentActivity.class).setup().get();
++        DeleteFingerprintDialog fragment =
++                DeleteFingerprintDialog.newInstance(mFingerprint, mTarget);
++        fragment.showNow(host.getSupportFragmentManager(), "delete");
++        mDialog = (AlertDialog) fragment.requireDialog();
+     }
+ 
+-    @Ignore
+     @Test
+     public void launchDialog_clickPositive_shouldDeleteFingerprint() {
+-        FragmentController.setupFragment(mFragment, FragmentActivity.class, 0 /* containerViewId */,
+-                null /* bundle */);
+-
+-        mFragment.onClick(mFragment.getDialog(), Dialog.BUTTON_POSITIVE);
++        assertThat(mDialog.getButton(Dialog.BUTTON_POSITIVE).performClick()).isTrue();
++        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+ 
++        assertThat(mDialog.isShowing()).isFalse();
+         verify(mTarget).deleteFingerPrint(mFingerprint);
+     }
+ 
+-    @Ignore
+     @Test
+     public void launchDialog_clickNegative_shouldDoNothing() {
+-        FragmentController.setupFragment(mFragment, FragmentActivity.class, 0 /* containerViewId */,
+-                null /* bundle */);
+-
+-        mFragment.onClick(mFragment.getDialog(), Dialog.BUTTON_NEGATIVE);
++        assertThat(mDialog.getButton(Dialog.BUTTON_NEGATIVE).performClick()).isTrue();
++        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+ 
++        assertThat(mDialog.isShowing()).isFalse();
+         verify(mTarget, never()).deleteFingerPrint(mFingerprint);
+     }
+ 
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java
 index 7536fb442a210f9925254dffca7eea0b9ce54aaf..e54465a5113a84bcf5a539d1e03c39595b75d9d4 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java
