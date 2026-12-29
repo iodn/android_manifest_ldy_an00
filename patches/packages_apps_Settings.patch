@@ -1606,7 +1606,7 @@ index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..7520309906759ea87ba14b7c78965b16
      protected String getExtraKeyForBiometric() {
          return ChooseLockSettingsHelper.EXTRA_KEY_FOR_FINGERPRINT;
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
-index be90827b789776057c231dad2c20dc8bb7579dcf..ccb64788abee0d41b575361b6d04366b566052b0 100644
+index be90827b789776057c231dad2c20dc8bb7579dcf..9f815c8a16e80c43d5432f7362d584c501147917 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
 +++ b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
 @@ -82,7 +82,6 @@ import androidx.preference.PreferenceCategory;
@@ -2075,13 +2075,13 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..ccb64788abee0d41b575361b6d04366b
 -                } else {
 -                    Log.d(TAG, "Password not confirmed");
 +                if (resultCode != RESULT_FINISHED && resultCode != RESULT_OK) {
-                     finish();
++                    finish();
 +                    return;
 +                }
 +                final long handle = data == null ? 0L
 +                        : GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data);
 +                if (handle == 0L) {
-+                    finish();
+                     finish();
 +                    return;
 +                }
 +                runChallengeGeneratedInvokers();
@@ -2179,6 +2179,17 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..ccb64788abee0d41b575361b6d04366b
              }
          }
  
+@@ -1683,6 +1647,10 @@ public class FingerprintSettings extends SubSettings {
+ 
+         @VisibleForTesting
+         void deleteFingerPrint(Fingerprint fingerPrint) {
++            // A second confirmation can arrive after the first removal has started.
++            if (mRemovalSidecar.inProgress()) {
++                return;
++            }
+             mRemovalSidecar.startRemove(fingerPrint, mUserId);
+             String name = genKey(fingerPrint.getBiometricId());
+             Preference prefToRemove = findPreference(name);
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java
 index f0b5c60ba7acc2153e1c0afde78cb142b0e8f40a..24ababbd311d0647dd9546a56613c99e5a53e068 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java
@@ -7757,7 +7768,7 @@ index 7536fb442a210f9925254dffca7eea0b9ce54aaf..e54465a5113a84bcf5a539d1e03c3959
      public void intro_CheckGenerateChallenge() {
          setupFingerprintEnrollIntroWith(newGkPwHandleAndFromSettingsIntent());
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
-index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..b14f9e79ac75a78d2612e85c855b96d7c8399ab2 100644
+index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..d421d0b47af9a931c59b9eef85d938f3db85da49 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 @@ -16,13 +16,14 @@
@@ -7995,7 +8006,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..b14f9e79ac75a78d2612e85c855b96d7
      @Ignore("b/315519360")
      @Test
      public void testFragmentVisibleWhenNoHardwareDetected() {
-@@ -366,7 +514,16 @@ public class FingerprintSettingsFragmentTest {
+@@ -366,7 +514,33 @@ public class FingerprintSettingsFragmentTest {
          assertThat(provider.getDynamicRawDataToIndex(mContext, true)).isEmpty();
      }
  
@@ -8010,10 +8021,27 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..b14f9e79ac75a78d2612e85c855b96d7
 +                com.android.internal.R.string.fingerprint_error_unable_to_process));
 +    }
 +
++    @Test
++    public void pendingRemoval_secondConfirmationDoesNotDisableAnotherFingerprint() {
++        final Fingerprint first = new Fingerprint("First", 1, 0);
++        final Fingerprint second = new Fingerprint("Second", 2, 0);
++        doReturn(List.of(first, second)).when(mFingerprintManager)
++                .getEnrolledFingerprints(anyInt());
++        setUpFragment(false, 5);
++        shadowOf(Looper.getMainLooper()).idle();
++
++        mFragment.deleteFingerPrint(first);
++        mFragment.deleteFingerPrint(second);
++
++        verify(mFingerprintManager).remove(any(), anyInt(), any());
++        assertThat(mFragment.findPreference("key_fingerprint_item_1").isEnabled()).isFalse();
++        assertThat(mFragment.findPreference("key_fingerprint_item_2").isEnabled()).isTrue();
++    }
++
      @Test
      public void testAddButtonWorksAfterRemovalError() {
          final Fingerprint fingerprint = new Fingerprint("Test", 0, 0);
-@@ -388,7 +545,9 @@ public class FingerprintSettingsFragmentTest {
+@@ -388,7 +562,9 @@ public class FingerprintSettingsFragmentTest {
          mFingerprintRemoveSidecar.mRemoveCallback.onRemovalError(fingerprint, 0, "failure");
  
          shadowOf(Looper.getMainLooper()).idle();
@@ -8024,7 +8052,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..b14f9e79ac75a78d2612e85c855b96d7
      }
  
      @Test
-@@ -478,6 +637,19 @@ public class FingerprintSettingsFragmentTest {
+@@ -478,6 +654,19 @@ public class FingerprintSettingsFragmentTest {
          assertThat(screenOffUnlockPerf.isVisible()).isFalse();
      }
  
