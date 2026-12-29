@@ -1297,7 +1297,7 @@ index ea214fdfb8d3030312f04792b7355bbc6a7e5448..683d09054cfd690db40f989feeb60155
                  ConfirmRemoveDialog.class.getName());
      }
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java b/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
-index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..2be816bfc8131e9aebbf51b9dd4ab3f1970cf2e5 100644
+index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..06afc03b05fa4fefadbebccdf2401ca600a53e89 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
 +++ b/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
 @@ -24,6 +24,7 @@ import android.app.settings.SettingsEnums;
@@ -1326,7 +1326,37 @@ index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..2be816bfc8131e9aebbf51b9dd4ab3f1
          mCanAssumeUdfps = props != null && props.size() == 1 && props.get(0).isAnyUdfpsType();
  
          mDevicePolicyManager = getSystemService(DevicePolicyManager.class);
-@@ -346,8 +348,12 @@ public class FingerprintEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -144,17 +146,23 @@ public class FingerprintEnrollIntroduction extends BiometricEnrollIntroduction {
+                     com.google.android.setupdesign.R.anim.sud_slide_next_out);
+             getNextButton().setEnabled(false);
+             getChallenge(((sensorId, userId, challenge) -> {
+-                if (isFinishing()) {
+-                    // Do nothing if activity is finishing
+-                    Log.w(TAG, "activity finished before challenge callback launched.");
++                if (isFinishing() || isDestroyed()) {
++                    mFingerprintManager.revokeChallenge(userId, challenge);
+                     return;
+                 }
+ 
++                final GatekeeperPasswordProvider provider = getGatekeeperPasswordProvider();
++                try {
++                    mToken = provider.requestGatekeeperHat(intent, challenge, mUserId);
++                } catch (BiometricUtils.GatekeeperCredentialNotMatchException e) {
++                    mFingerprintManager.revokeChallenge(userId, challenge);
++                    finish();
++                    return;
++                } finally {
++                    provider.removeGatekeeperPasswordHandle(intent, true);
++                }
+                 mSensorId = sensorId;
+                 mChallenge = challenge;
+-                final GatekeeperPasswordProvider provider = getGatekeeperPasswordProvider();
+-                mToken = provider.requestGatekeeperHat(intent, challenge, mUserId);
+-                provider.removeGatekeeperPasswordHandle(intent, true);
+                 getNextButton().setEnabled(true);
+             }));
+         }
+@@ -346,8 +354,12 @@ public class FingerprintEnrollIntroduction extends BiometricEnrollIntroduction {
                  return R.string.fingerprint_intro_error_unknown;
              }
              final int max = props.get(0).maxEnrollmentsPerUser;
@@ -6956,7 +6986,7 @@ index 0000000000000000000000000000000000000000..697bcfa5fcc757727df14b66b955ac5a
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java
-index 7536fb442a210f9925254dffca7eea0b9ce54aaf..ab866068d8406100c465a92e993f97e4baa4fe1f 100644
+index 7536fb442a210f9925254dffca7eea0b9ce54aaf..1a6996d0e8264abb3533d9d286c8a5435d09b07e 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroductionTest.java
 @@ -36,9 +36,11 @@ import static org.mockito.Mockito.doNothing;
@@ -6971,7 +7001,15 @@ index 7536fb442a210f9925254dffca7eea0b9ce54aaf..ab866068d8406100c465a92e993f97e4
  import android.app.PendingIntent;
  import android.content.Context;
  import android.content.Intent;
-@@ -170,6 +172,19 @@ public class FingerprintEnrollIntroductionTest {
+@@ -53,6 +55,7 @@ import android.hardware.fingerprint.FingerprintSensorProperties;
+ import android.hardware.fingerprint.FingerprintSensorPropertiesInternal;
+ import android.os.Looper;
+ import android.os.RemoteException;
++import android.os.UserHandle;
+ import android.os.UserManager;
+ import android.view.View;
+ 
+@@ -170,6 +173,19 @@ public class FingerprintEnrollIntroductionTest {
          mController.create();
      }
  
@@ -6991,7 +7029,7 @@ index 7536fb442a210f9925254dffca7eea0b9ce54aaf..ab866068d8406100c465a92e993f97e4
      void setFingerprintManagerToHave(int numEnrollments) {
          List<Fingerprint> fingerprints = new ArrayList<>();
          for (int i = 0; i < numEnrollments; i++) {
-@@ -264,6 +279,15 @@ public class FingerprintEnrollIntroductionTest {
+@@ -264,6 +280,15 @@ public class FingerprintEnrollIntroductionTest {
          assertThat(result).isEqualTo(R.string.fingerprint_intro_error_max);
      }
  
@@ -7007,6 +7045,26 @@ index 7536fb442a210f9925254dffca7eea0b9ce54aaf..ab866068d8406100c465a92e993f97e4
      @Test
      public void intro_CheckNullPropsReturnsErrorString() {
          setupFingerprintEnrollIntroWith(newTokenOnlyIntent());
+@@ -282,6 +307,19 @@ public class FingerprintEnrollIntroductionTest {
+         assertThat(result).isEqualTo(R.string.fingerprint_intro_error_unknown);
+     }
+ 
++    @Test
++    public void expiredCredential_releasesChallengeAndEndsIntroduction() {
++        when(mLockPatternUtils.verifyGatekeeperPasswordHandle(anyLong(), anyLong(), anyInt()))
++                .thenReturn(VerifyCredentialResponse.fromError());
++
++        setupFingerprintEnrollIntroWith(newGkPwHandleAndFromSettingsIntent());
++
++        assertThat(mFingerprintEnrollIntroduction.isFinishing()).isTrue();
++        assertThat(mFingerprintEnrollIntroduction.getTokenField()).isNull();
++        verify(mLockPatternUtils).removeGatekeeperPasswordHandle(1L);
++        verify(mFingerprintManager).revokeChallenge(UserHandle.myUserId(), EXPECTED_CHALLENGE);
++    }
++
+     @Test
+     public void intro_CheckGenerateChallenge() {
+         setupFingerprintEnrollIntroWith(newGkPwHandleAndFromSettingsIntent());
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..a83d9b79e207174a583dd6c8c711eda2e8952d9d 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
