@@ -129,10 +129,10 @@ index 4d3e467357612383a1f9541795c30c2c51e7c197..b6d7d52a76334331a06455d8d0e08481
       */
 diff --git a/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a661422fe37af8
+index 0000000000000000000000000000000000000000..270901dcf8fa4199160f956060371fe41afa3dff
 --- /dev/null
 +++ b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1189 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -430,6 +430,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +        final int mUserId;
 +        final ISessionCallback mCallback;
 +        final HonorLdyAn00FaceOperation mOperation = new HonorLdyAn00FaceOperation();
++        private volatile HonorLdyAn00FaceOperation.Ticket mDispatched;
 +        final ArrayDeque<Call> mAfterInitialize = new ArrayDeque<>();
 +        final ArrayDeque<Surface> mQueuedPreviews = new ArrayDeque<>();
 +        final Object mDeadlineLock = new Object();
@@ -779,6 +780,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +                requireSuccess(checkedVendor().setFlag(1 << 6));
 +                if (continueCameraUse()) {
 +                    mStage = "authenticate";
++                    mDispatched = cancellation.mTicket;
 +                    requireSuccess(checkedVendor().authenticate(0, mUserId));
 +                }
 +            });
@@ -840,6 +842,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +                    // Forward the unchanged genuine credential HAT; the vendor verifies it.
 +                    if (continueCameraUse()) {
 +                        mStage = "enroll";
++                        mDispatched = cancellation.mTicket;
 +                        requireSuccess(checkedVendor().enroll(hat, mUserId));
 +                    }
 +                };
@@ -1003,9 +1006,11 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +                    });
 +                    return;
 +                }
-+                mOperation.begin(HonorLdyAn00FaceOperation.Kind.REMOVE);
++                HonorLdyAn00FaceOperation.Ticket ticket =
++                        mOperation.begin(HonorLdyAn00FaceOperation.Kind.REMOVE);
 +                armDeadline(QUERY_TIMEOUT_MS);
 +                mStage = "remove";
++                mDispatched = ticket;
 +                requireSuccess(checkedVendor().remove(mUserId, mRemovalIds[mRemovalIndex]));
 +            });
 +        }
@@ -1017,6 +1022,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +        }
 +
 +        void requestDrain(HonorLdyAn00FaceOperation.Ticket ticket) {
++            mDispatched = null;
 +            mStage = "operation-drain";
 +            armDeadline(DRAIN_TIMEOUT_MS);
 +            invoke(() -> {
@@ -1120,23 +1126,29 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +            else mCallback.onError(Error.HW_UNAVAILABLE, 0);
 +        }
 +
++        // The callback has no request ID. Capture ownership at receipt, before the handler
++        // can advance to another operation. A reserved camera or preview is not a dispatch.
++        private void postResult(HonorLdyAn00FaceOperation.Kind kind, Call result) {
++            HonorLdyAn00FaceOperation.Ticket ticket = mDispatched;
++            if (ticket == null || ticket.kind != kind) return;
++            mHandler.post(() -> {
++                if (mOperation.running(kind) == ticket) invoke(result);
++            });
++        }
++
 +        private final HonorLdyAn00FaceVendorClient.ClientCallback mVendorCallback =
 +                new HonorLdyAn00FaceVendorClient.ClientCallback() {
 +            @Override void onAuthenticationAcquired(int acquired) {
 +                byte hint = authenticationHint(acquired);
 +                if (hint == AcquiredInfo.UNKNOWN) return;
-+                final HonorLdyAn00FaceOperation.Ticket ticket = mOperation.running(
-+                        HonorLdyAn00FaceOperation.Kind.AUTHENTICATE);
-+                if (ticket == null) return;
-+                mHandler.post(() -> {
-+                    if (mOperation.running(ticket.kind) == ticket) reportAuthHint(hint, false);
-+                });
++                postResult(HonorLdyAn00FaceOperation.Kind.AUTHENTICATE,
++                        () -> reportAuthHint(hint, false));
 +            }
 +            @Override void onEnrollAcquired(int acquired, int process) {
 +                // Native process is not percent; packed coordinates are not acquisition enums.
 +            }
 +            @Override void onAuthenticationResult(int faceId, int error) {
-+                mHandler.post(() -> {
++                postResult(HonorLdyAn00FaceOperation.Kind.AUTHENTICATE, () -> {
 +                    if (Build.IS_DEBUGGABLE) {
 +                        Slog.i(TAG, "Auth callback vendorError=" + error
 +                                + " resultIdPresent=" + (faceId != 0)
@@ -1154,10 +1166,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +                        terminal(HonorLdyAn00FaceOperation.Kind.AUTHENTICATE,
 +                                () -> authenticated(faceId, use));
 +                    } else if (error == 3 || error == 11) { // COMPARE_FAIL or NOT_GAZE.
-+                        if (error == 11 && mOperation.running(
-+                                HonorLdyAn00FaceOperation.Kind.AUTHENTICATE) != null) {
-+                            reportAuthHint(AcquiredInfo.POOR_GAZE, true);
-+                        }
++                        if (error == 11) reportAuthHint(AcquiredInfo.POOR_GAZE, true);
 +                        terminal(HonorLdyAn00FaceOperation.Kind.AUTHENTICATE,
 +                                () -> completeCameraUse(use, Session.this::rejected));
 +                    } else {
@@ -1170,7 +1179,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +                });
 +            }
 +            @Override void onEnrollResult(int faceId, int userId, int error) {
-+                mHandler.post(() -> {
++                postResult(HonorLdyAn00FaceOperation.Kind.ENROLL, () -> {
 +                    if (Build.IS_DEBUGGABLE) {
 +                        Slog.i(TAG, "Enroll callback vendorError=" + error
 +                                + " faceIdPresent=" + (faceId != 0)
@@ -1196,7 +1205,7 @@ index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a66142
 +                });
 +            }
 +            @Override void onRemovedResult(int userId, int error) {
-+                mHandler.post(() -> {
++                postResult(HonorLdyAn00FaceOperation.Kind.REMOVE, () -> {
 +                    if (userId != mUserId) { fail(); return; }
 +                    terminal(HonorLdyAn00FaceOperation.Kind.REMOVE, () -> {
 +                        if (error == 0) { mRemovalIndex++; removeNext(); }
@@ -4075,10 +4084,10 @@ index 0000000000000000000000000000000000000000..77d10dc38fcbd26a74b4c9b1fd8b1495
 +rule android.hardware.face.HonorLdyAn00Face** org.lineageos.honorface.test.HonorLdyAn00Face@1
 diff --git a/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f74ee4d8dcf400b4003b17e9f9c296ae1d095f31
+index 0000000000000000000000000000000000000000..fb0f790a4122c158d7424af7e5f9b85f6448c2b3
 --- /dev/null
 +++ b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
-@@ -0,0 +1,1756 @@
+@@ -0,0 +1,1802 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -4464,6 +4473,52 @@ index 0000000000000000000000000000000000000000..f74ee4d8dcf400b4003b17e9f9c296ae
 +        assertEquals(11, mCallback.faceId);
 +        assertNull(mCallback.hat);
 +        session.close(); mLooper.dispatchAll();
++    }
++
++    @Test public void queuedRequestCannotInheritAnEarlierResult() throws Exception {
++        ISession session = session();
++        session.authenticate(0); // Still queued. The worker has not started this request yet.
++        mVendor.authResult(11, 0);
++        mVendor.emit(1, 36);
++        mVendor.removedResult(10, 0);
++        mVendor.enrollResult(11, 10, 0);
++        mLooper.dispatchAll();
++        assertEquals(1, mVendor.authCalls);
++        assertEquals(1, mVendor.cancelAuthCalls); // Startup only.
++        assertTrue(mCallback.guidance.isEmpty());
++        assertEquals(0, mCallback.errors);
++        mVendor.authResult(11, 0); mLooper.dispatchAll();
++        mVendor.cancelAck(2); mLooper.dispatchAll();
++        assertEquals(1, mCallback.authSucceeded);
++    }
++
++    @Test public void callbacksDuringSetupDoNotBelongToTheNewAttempt() throws Exception {
++        ISession session = session();
++        mVendor.duringSetFlag = () -> {
++            try {
++                mVendor.emit(1, 36);
++                mVendor.emit(2, 11, 0);
++            } catch (RemoteException e) { throw new AssertionError(e); }
++        };
++        session.authenticate(0); mLooper.dispatchAll();
++        assertEquals(1, mVendor.authCalls);
++        assertEquals(1, mVendor.cancelAuthCalls);
++        assertTrue(mCallback.guidance.isEmpty());
++        mVendor.authResult(0, 3); mLooper.dispatchAll();
++        mVendor.cancelAck(2); mLooper.dispatchAll();
++        assertEquals(1, mCallback.authFailed);
++        assertEquals(0, mCallback.authSucceeded);
++    }
++
++    @Test public void queuedRemovalIgnoresAResultFromBeforeDispatch() throws Exception {
++        ISession session = session();
++        session.removeEnrollments(new int[]{11});
++        mVendor.removedResult(0, 0);
++        mLooper.dispatchAll();
++        assertEquals(0, mVendor.cancelRemoveCalls);
++        mVendor.removedResult(0, 0); mLooper.dispatchAll();
++        mVendor.cancelAck(3); mLooper.dispatchAll();
++        assertArrayEquals(new int[]{11}, mCallback.removed);
 +    }
 +
 +    @Test public void authGuidanceIsScopedToOneRunningAttempt() throws Exception {
