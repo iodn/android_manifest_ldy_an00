@@ -5431,18 +5431,6 @@ index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae3
 +        assertThat(new FaceSettingsAttentionPreferenceController(context).isAvailable()).isTrue();
 +    }
 +}
-diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollFindSensorTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollFindSensorTest.java
-index 79817ba834725a500f23c77243088a42c68022e2..37c6f53ed917c4135e7191f4a4caa12747323724 100644
---- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollFindSensorTest.java
-+++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollFindSensorTest.java
-@@ -209,6 +209,7 @@ public class FingerprintEnrollFindSensorTest {
-                 false /* halControlsIllumination */,
-                 false /* halHandlesDisplayTouches */,
-                 true /* resetLockoutRequiresHardwareAuthToken */,
-+                false /* halHandlesDisplayTouches */,
-                 List.of(sensorLocationInternal));
-     }
- 
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..9a8d4474f9f466541e10c322282b5a74f36ddee3 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
