@@ -840,7 +840,7 @@ index e64327c61931e0918b772440f850470576066565..01331775a65a80c434c383a33d68965b
                  });
      }
 diff --git a/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java
-index ea214fdfb8d3030312f04792b7355bbc6a7e5448..8d0fe3ebe4490d6495c3cf84e42309fc50534865 100644
+index ea214fdfb8d3030312f04792b7355bbc6a7e5448..683d09054cfd690db40f989feeb6015550dfef41 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java
 @@ -32,7 +32,6 @@ import android.widget.Toast;
@@ -906,14 +906,15 @@ index ea214fdfb8d3030312f04792b7355bbc6a7e5448..8d0fe3ebe4490d6495c3cf84e42309fc
 +                getDialog().cancel();
              }
 -            unregisterOnBackInvokedCallback();
-+        }
- 
+-
 -            if (mFaceUnlockPreference != null) {
 -                final Button removeButton = ((LayoutPreference) mFaceUnlockPreference)
 -                        .findViewById(R.id.security_settings_face_settings_remove_button);
 -                if (removeButton != null) {
 -                    removeButton.setEnabled(true);
 -                }
++        }
++
 +        @Override
 +        public void onCancel(@NonNull DialogInterface dialog) {
 +            super.onCancel(dialog);
@@ -929,28 +930,158 @@ index ea214fdfb8d3030312f04792b7355bbc6a7e5448..8d0fe3ebe4490d6495c3cf84e42309fc
          }
      }
  
-@@ -220,13 +217,6 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
-                 }
-                 mRemoving = false;
+@@ -165,70 +162,56 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+     private final FaceManager.RemovalCallback mRemovalCallback = new FaceManager.RemovalCallback() {
+         @Override
+         public void onRemovalError(Face face, int errMsgId, CharSequence errString) {
+-            Log.e(TAG, "Unable to remove face: " + face.getBiometricId()
+-                    + " error: " + errMsgId + " " + errString);
++            Log.e(TAG, "Unable to remove face, error: " + errMsgId + " " + errString);
+             Toast.makeText(mContext, errString, Toast.LENGTH_SHORT).show();
+-            mRemoving = false;
++            finishRemoval(false);
+         }
+ 
+         @Override
+         public void onRemovalSucceeded(Face face, int remaining) {
+             if (remaining == 0) {
+                 final List<Face> faces = mFaceManager.getEnrolledFaces(mUserId);
+-                if (!faces.isEmpty()) {
+-                    if (Flags.biometricsOnboardingEducation()) {
+-                        mPreference.setEnabled(true);
+-                    } else {
+-                        mButton.setEnabled(true);
+-                    }
+-                } else {
+-                    mRemoving = false;
+-                    mListener.onRemoved();
+-                }
+-            } else {
+-                Log.v(TAG, "Remaining: " + remaining);
++                finishRemoval(faces != null && faces.isEmpty());
              }
+         }
+     };
+ 
+-    private final DialogInterface.OnClickListener mOnConfirmDialogClickListener
+-            = new DialogInterface.OnClickListener() {
+-        @Override
+-        public void onClick(DialogInterface dialog, int which) {
+-            if (which == DialogInterface.BUTTON_POSITIVE) {
+-                if (Flags.biometricsOnboardingEducation()) {
+-                    mPreference.setEnabled(false);
+-                } else {
+-                    mButton.setEnabled(false);
+-                }
+-                final List<Face> faces = mFaceManager.getEnrolledFaces(mUserId);
+-                if (faces.isEmpty()) {
+-                    Log.e(TAG, "No faces");
+-                    return;
+-                }
+-                if (faces.size() > 1) {
+-                    Log.e(TAG, "Multiple enrollments: " + faces.size());
+-                }
 -
+-                // Remove the first/only face
+-                mFaceUpdater.remove(faces.get(0), mUserId, mRemovalCallback);
+-            } else {
+-                if (Flags.biometricsOnboardingEducation()) {
+-                    mPreference.setEnabled(true);
+-                } else {
+-                    mButton.setEnabled(true);
+-                }
+-                mRemoving = false;
+-            }
++    private void setRemoveEnabled(boolean enabled) {
++        if (Flags.biometricsOnboardingEducation()) {
++            mPreference.setEnabled(enabled);
++        } else {
++            mButton.setEnabled(enabled);
++        }
++    }
+ 
 -            final ConfirmRemoveDialog removeDialog =
 -                    (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
 -                            .findFragmentByTag(ConfirmRemoveDialog.class.getName());
 -            if (removeDialog != null) {
 -                removeDialog.unregisterOnBackInvokedCallback();
 -            }
++    private void finishRemoval(boolean noFacesLeft) {
++        mRemoving = false;
++        final boolean detected = FaceSettings.isFaceHardwareDetected(mContext);
++        setRemoveEnabled(detected && !noFacesLeft);
++        if (detected && noFacesLeft) {
++            mListener.onRemoved();
          }
-     };
+-    };
++    }
++
++    private void onConfirmDialogClick(DialogInterface dialog, int which) {
++        if (which != DialogInterface.BUTTON_POSITIVE || !mFaceManager.isHardwareDetected()) {
++            finishRemoval(false);
++            return;
++        }
++        setRemoveEnabled(false);
++        final List<Face> faces = mFaceManager.getEnrolledFaces(mUserId);
++        if (faces == null || faces.isEmpty()) {
++            // A missing service returns null, which cannot confirm deletion.
++            finishRemoval(/* noFacesLeft= */ faces != null);
++            return;
++        }
++        if (faces.size() > 1) {
++            Log.e(TAG, "Multiple enrollments: " + faces.size());
++        }
++
++        // Remove the first/only face
++        mFaceUpdater.remove(faces.get(0), mUserId, mRemovalCallback);
++    }
  
-@@ -268,7 +258,6 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+     public FaceSettingsRemoveButtonPreferenceController(Context context, String preferenceKey) {
+         super(context, preferenceKey);
+@@ -268,25 +251,11 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
                  (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
                          .findFragmentByTag(ConfirmRemoveDialog.class.getName());
          if (removeDialog != null) {
 -            removeDialog.setPreference(mPreference);
              mRemoving = true;
-             removeDialog.setOnClickListener(mOnConfirmDialogClickListener);
+-            removeDialog.setOnClickListener(mOnConfirmDialogClickListener);
++            removeDialog.setOnClickListener(this::onConfirmDialogClick);
          }
+ 
+-        final boolean isFaceHardwareDetected = FaceSettings.isFaceHardwareDetected(mContext);
+-        if (Flags.biometricsOnboardingEducation()) {
+-            if (!isFaceHardwareDetected) {
+-                mPreference.setEnabled(false);
+-            } else {
+-                mPreference.setEnabled(!mRemoving);
+-            }
+-        } else {
+-            if (!isFaceHardwareDetected) {
+-                mButton.setEnabled(false);
+-            } else {
+-                mButton.setEnabled(!mRemoving);
+-            }
+-        }
++        setRemoveEnabled(!mRemoving && FaceSettings.isFaceHardwareDetected(mContext));
+     }
+ 
+     @Override
+@@ -313,11 +282,14 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+     }
+ 
+     private void showRemoveDialog() {
++        if (mRemoving || mFaceManager == null) {
++            return;
++        }
+         mMetricsFeatureProvider.logClickedPreference(mPreference, getMetricsCategory());
+         mRemoving = true;
+         ConfirmRemoveDialog confirmRemoveDialog =
+                 ConfirmRemoveDialog.newInstance(BiometricUtils.isConvenience(mFaceManager));
+-        confirmRemoveDialog.setOnClickListener(mOnConfirmDialogClickListener);
++        confirmRemoveDialog.setOnClickListener(this::onConfirmDialogClick);
+         confirmRemoveDialog.show(mActivity.getSupportFragmentManager(),
+                 ConfirmRemoveDialog.class.getName());
+     }
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java b/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
 index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..6e5360b1dbd94d3267f3e052aa23e7d23151448c 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
@@ -5921,13 +6052,16 @@ index f4896e483356be146d692698d2bf76f6d9fa8c38..ac60c1c3b4f2f8dab91b22d28a20fb51
      public void testNoFaceFeature_shouldNotAddAuthenticatorsRegisteredCallback() {
          setupNoFaceFeature();
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java
-index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed32a5f670 100644
+index 5faf64116c07b9a0649da59ed39cb7c8d7620769..ea430da7c9f45a101cd2e607dc543da93dcdc164 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java
-@@ -18,25 +18,33 @@ package com.android.settings.biometrics.face;
+@@ -18,28 +18,42 @@ package com.android.settings.biometrics.face;
  
  import static com.google.common.truth.Truth.assertThat;
  
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyInt;
++import static org.mockito.ArgumentMatchers.eq;
 +import static org.mockito.Mockito.mock;
 +import static org.mockito.Mockito.never;
  import static org.mockito.Mockito.spy;
@@ -5940,6 +6074,8 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed
  import android.content.Context;
 +import android.content.DialogInterface;
  import android.content.pm.PackageManager;
++import android.hardware.biometrics.BiometricPrompt;
++import android.hardware.face.Face;
  import android.hardware.face.FaceManager;
 +import android.os.Looper;
  
@@ -5959,15 +6095,26 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed
  import org.junit.Rule;
  import org.junit.Test;
  import org.junit.runner.RunWith;
-@@ -48,7 +56,6 @@ import org.robolectric.RobolectricTestRunner;
++import org.mockito.ArgumentCaptor;
+ import org.mockito.Mock;
+ import org.mockito.junit.MockitoJUnit;
+ import org.mockito.junit.MockitoRule;
+@@ -48,7 +62,8 @@ import org.robolectric.RobolectricTestRunner;
  import org.robolectric.RuntimeEnvironment;
  import org.robolectric.annotation.Config;
  
 -@Ignore("b/295325503")
++import java.util.List;
++
  @RunWith(RobolectricTestRunner.class)
  @Config(shadows = {ShadowUserManager.class})
  public class FaceSettingsRemoveButtonPreferenceControllerTest {
-@@ -64,7 +71,7 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+@@ -61,10 +76,12 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+     private FaceManager mFaceManager;
+     @Mock
+     private PackageManager mPackageManager;
++    @Mock
++    private FaceSettingsRemoveButtonPreferenceController.Listener mListener;
      private SettingsActivity mActivity;
      private Context mContext;
      private FaceSettingsRemoveButtonPreferenceController mController;
@@ -5976,7 +6123,7 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed
  
      @Before
      public void setUp() {
-@@ -74,10 +81,16 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+@@ -74,11 +91,142 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
          shadowOf((Application) ApplicationProvider.getApplicationContext())
                  .setSystemService(Context.FACE_SERVICE, mFaceManager);
  
@@ -5993,9 +6140,135 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed
 +        mActivity = mock(SettingsActivity.class);
 +        when(mActivity.getSupportFragmentManager()).thenReturn(host.getSupportFragmentManager());
          mController.setActivity(mActivity);
++        mController.setListener(mListener);
++    }
++
++    private void confirmRemoval() {
++        mController.updateState(mPreference);
++        mController.onPreferenceClick(mPreference);
++        mActivity.getSupportFragmentManager().executePendingTransactions();
++        ConfirmRemoveDialog dialog = (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
++                .findFragmentByTag(ConfirmRemoveDialog.class.getName());
++        ((AlertDialog) dialog.requireDialog()).getButton(DialogInterface.BUTTON_POSITIVE)
++                .performClick();
++        shadowOf(Looper.getMainLooper()).idle();
++    }
++
++    private FaceManager.RemovalCallback startRemoval(Face face) {
++        when(mFaceManager.getEnrolledFaces(0)).thenReturn(List.of(face));
++        confirmRemoval();
++        ArgumentCaptor<FaceManager.RemovalCallback> callback =
++                ArgumentCaptor.forClass(FaceManager.RemovalCallback.class);
++        verify(mFaceManager).remove(eq(face), eq(0), callback.capture());
++        assertThat(mController.mRemoving).isTrue();
++        return callback.getValue();
++    }
++
++    private void assertRetryAvailable() {
++        assertThat(mController.mRemoving).isFalse();
++        if (Flags.biometricsOnboardingEducation()) {
++            assertThat(mPreference.isEnabled()).isTrue();
++        } else {
++            assertThat(((LayoutPreference) mPreference)
++                    .findViewById(R.id.security_settings_face_settings_remove_button)
++                    .isEnabled()).isTrue();
++        }
++        verify(mListener, never()).onRemoved();
++    }
++
++    @Test
++    public void removalError_allowsRetry() {
++        Face face = new Face("test", 1, 1L);
++        startRemoval(face).onRemovalError(face, BiometricPrompt.BIOMETRIC_ERROR_CANCELED, "Canceled");
++
++        assertRetryAvailable();
++    }
++
++    @Test
++    public void removalErrorWithoutTemplate_allowsRetry() {
++        startRemoval(new Face("test", 1, 1L)).onRemovalError(null,
++                BiometricPrompt.BIOMETRIC_ERROR_CANCELED, "Canceled");
++
++        assertRetryAvailable();
++    }
++
++    @Test
++    public void templateListUnavailable_doesNotReportSuccess() {
++        when(mFaceManager.getEnrolledFaces(0)).thenReturn(null);
++
++        confirmRemoval();
++
++        verify(mFaceManager, never()).remove(any(), anyInt(), any());
++        assertRetryAvailable();
++    }
++
++    @Test
++    public void alreadyRemoved_doesNotSubmitAnotherRemoval() {
++        when(mFaceManager.getEnrolledFaces(0)).thenReturn(List.of());
++
++        confirmRemoval();
++
++        assertThat(mController.mRemoving).isFalse();
++        verify(mFaceManager, never()).remove(any(), anyInt(), any());
++        verify(mListener).onRemoved();
++    }
++
++    @Test
++    public void templateStillPresentAfterRemoval_allowsRetry() {
++        Face face = new Face("test", 1, 1L);
++        startRemoval(face).onRemovalSucceeded(face, 0);
++
++        assertRetryAvailable();
++    }
++
++    @Test
++    public void unavailableListAfterRemoval_doesNotReportSuccess() {
++        Face face = new Face("test", 1, 1L);
++        FaceManager.RemovalCallback callback = startRemoval(face);
++        when(mFaceManager.getEnrolledFaces(0)).thenReturn(null);
++
++        callback.onRemovalSucceeded(face, 0);
++
++        assertRetryAvailable();
++    }
++
++    @Test
++    public void hardwareDisappears_doesNotSubmitOrReportRemoval() {
++        when(mFaceManager.getEnrolledFaces(0)).thenReturn(List.of(new Face("test", 1, 1L)));
++        when(mFaceManager.isHardwareDetected()).thenReturn(true, false);
++
++        confirmRemoval();
++
++        assertThat(mController.mRemoving).isFalse();
++        verify(mListener, never()).onRemoved();
++        verify(mFaceManager, never()).remove(any(), anyInt(), any());
++    }
++
++    @Test
++    public void removalPending_secondTapDoesNotShowAnotherDialog() {
++        startRemoval(new Face("test", 1, 1L));
++
++        mController.onPreferenceClick(mPreference);
++        mActivity.getSupportFragmentManager().executePendingTransactions();
++
++        assertThat(mActivity.getSupportFragmentManager()
++                .findFragmentByTag(ConfirmRemoveDialog.class.getName())).isNull();
++    }
++
++    @Test
++    public void lastTemplateRemoved_updatesControls() {
++        Face face = new Face("test", 1, 1L);
++        FaceManager.RemovalCallback callback = startRemoval(face);
++        when(mFaceManager.getEnrolledFaces(0)).thenReturn(List.of());
++
++        callback.onRemovalSucceeded(face, 0);
++
++        assertThat(mController.mRemoving).isFalse();
++        verify(mListener).onRemoved();
      }
  
-@@ -87,8 +100,8 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+     @Test
+@@ -87,8 +235,8 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
          mController.updateState(mPreference);
          assertThat(mController.mRemoving).isFalse();
  
@@ -6006,7 +6279,7 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed
  
          ConfirmRemoveDialog removeDialog =
                  (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
-@@ -96,7 +109,6 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+@@ -96,7 +244,6 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
          assertThat(removeDialog).isNotNull();
          assertThat(mController.mRemoving).isTrue();
  
@@ -6014,7 +6287,7 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed
          // Simulate rotation, a new controller mController2 is created and updateState() is called.
          // Since the dialog hasn't been dismissed, so mController2.mRemoving should be true
          FaceSettingsRemoveButtonPreferenceController controller2 =
-@@ -105,5 +117,32 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+@@ -105,5 +252,32 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
          assertThat(controller2.mRemoving).isFalse();
          controller2.updateState(mPreference);
          assertThat(controller2.mRemoving).isTrue();
