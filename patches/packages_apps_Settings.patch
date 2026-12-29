@@ -1372,7 +1372,7 @@ index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..06afc03b05fa4fefadbebccdf2401ca6
                      getApplicationContext()
                              .getResources()
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
-index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235abad3098e87 100644
+index be90827b789776057c231dad2c20dc8bb7579dcf..eb4c96c723f7a4d9e7b6b39a690276353815351c 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
 +++ b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
 @@ -82,7 +82,6 @@ import androidx.preference.PreferenceCategory;
@@ -1411,7 +1411,24 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
                  controllers.add(
                          new FingerprintUnlockCategoryController(
                                  context,
-@@ -569,8 +569,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -300,8 +300,6 @@ public class FingerprintSettings extends SubSettings {
+                 "security_settings_fingerprint_footer";
+         private static final String KEY_FINGERPRINT_DESCRIPTION =
+                 "security_settings_fingerprint_description";
+-        private static final String KEY_BIOMETRICS_AUTHENTICATION_REQUESTED =
+-                "biometrics_authentication_requested";
+         private static final String KEY_BIOMETRICS_USE_FINGERPRINT_TO_CATEGORY =
+                 "biometric_settings_use_fingerprint_to";
+         private static final String KEY_GK_PW_HANDLE =
+@@ -346,7 +344,6 @@ public class FingerprintSettings extends SubSettings {
+         private boolean mInFingerprintLockout;
+         private byte[] mToken;
+         private boolean mLaunchedConfirm;
+-        private boolean mBiometricsAuthenticationRequested;
+         private boolean mHasFirstEnrolled = true;
+         private Drawable mHighlightDrawable;
+         private int mUserId;
+@@ -569,8 +566,7 @@ public class FingerprintSettings extends SubSettings {
                  return;
              }
  
@@ -1421,7 +1438,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
                  return;
              }
              // Don't start authentication if ChooseLockGeneric is showing, otherwise if the user
-@@ -596,6 +595,10 @@ public class FingerprintSettings extends SubSettings {
+@@ -596,6 +592,10 @@ public class FingerprintSettings extends SubSettings {
  
              Activity activity = getActivity();
              mFingerprintManager = Utils.getFingerprintManagerOrNull(activity);
@@ -1432,7 +1449,16 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              mFingerprintUpdater = new FingerprintUpdater(activity, mFingerprintManager);
              mSensorProperties = mFingerprintManager.getSensorPropertiesInternal();
  
-@@ -737,7 +740,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -648,8 +648,6 @@ public class FingerprintSettings extends SubSettings {
+                         KEY_HAS_RUN_CHALLENGE_INVOKER, /* defaultValue= */ false);
+                 mHasFirstEnrolled = savedInstanceState.getBoolean(KEY_HAS_FIRST_ENROLLED,
+                         mHasFirstEnrolled);
+-                mBiometricsAuthenticationRequested = savedInstanceState.getBoolean(
+-                        KEY_BIOMETRICS_AUTHENTICATION_REQUESTED);
+                 mGkPwHandle = savedInstanceState.getLong(KEY_GK_PW_HANDLE);
+             }
+ 
+@@ -737,7 +735,7 @@ public class FingerprintSettings extends SubSettings {
                          R.string.security_fingerprint_disclaimer_lockscreen_disabled_2
                  );
                  if (helpIntent != null) {
@@ -1441,7 +1467,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
                          column2.mLearnMoreOverrideText = getText(
                                  R.string.security_settings_fingerprint_settings_footer_learn_more);
                      }
-@@ -788,17 +791,6 @@ public class FingerprintSettings extends SubSettings {
+@@ -788,17 +786,6 @@ public class FingerprintSettings extends SubSettings {
              return false;
          }
  
@@ -1459,7 +1485,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
          protected void removeFingerprintPreference(int fingerprintId) {
              String name = genKey(fingerprintId);
              Log.e(TAG, "removeFingerprintPreference : " + fingerprintId);
-@@ -818,9 +810,9 @@ public class FingerprintSettings extends SubSettings {
+@@ -818,9 +805,9 @@ public class FingerprintSettings extends SubSettings {
           * Don't forget to update the SecuritySearchIndexProvider if you are doing any change in the
           * logic or adding/removing preferences here.
           */
@@ -1471,7 +1497,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              if (Flags.biometricsOnboardingEducation()) {
                  setupUseFingerprintToPreferences();
              }
-@@ -828,8 +820,8 @@ public class FingerprintSettings extends SubSettings {
+@@ -828,8 +815,8 @@ public class FingerprintSettings extends SubSettings {
              return root;
          }
  
@@ -1482,7 +1508,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              for (AbstractPreferenceController controller : mControllers) {
                  if (controller instanceof FingerprintSettingsPreferenceController) {
                      ((FingerprintSettingsPreferenceController) controller).setUserId(mUserId);
-@@ -841,9 +833,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -841,9 +828,7 @@ public class FingerprintSettings extends SubSettings {
              // This needs to be after setting ids, otherwise
              // |mRequireScreenOnToAuthPreferenceController.isChecked| is always checking the primary
              // user instead of the user with |mUserId|.
@@ -1493,7 +1519,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
                  addFingerprintUnlockCategory();
              }
              final int descriptionRes = FeatureFactory.getFeatureFactory()
-@@ -857,7 +847,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -857,7 +842,7 @@ public class FingerprintSettings extends SubSettings {
              createFooterPreference(root);
          }
  
@@ -1502,7 +1528,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              mFingerprintsEnrolledCategory = findPreference(KEY_FINGERPRINTS_ENROLLED_CATEGORY);
              if (mFingerprintsEnrolledCategory != null) {
                  mFingerprintsEnrolledCategory.removeAll();
-@@ -868,7 +858,6 @@ public class FingerprintSettings extends SubSettings {
+@@ -868,7 +853,6 @@ public class FingerprintSettings extends SubSettings {
              }
  
              String keyToReturn = getAddFingerprintPreferenceKey();
@@ -1510,7 +1536,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              final int fingerprintCount = items.size();
              for (int i = 0; i < fingerprintCount; i++) {
                  final Fingerprint item = items.get(i);
-@@ -946,20 +935,15 @@ public class FingerprintSettings extends SubSettings {
+@@ -946,20 +930,15 @@ public class FingerprintSettings extends SubSettings {
  
          private void addFingerprintUnlockCategory() {
              mFingerprintUnlockCategory = findPreference(KEY_FINGERPRINT_UNLOCK_CATEGORY);
@@ -1536,7 +1562,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
          }
  
          private void updateFingerprintUnlockCategoryVisibility() {
-@@ -1005,11 +989,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -1005,11 +984,7 @@ public class FingerprintSettings extends SubSettings {
              mRequireScreenOnToAuthPreference.setChecked(
                      mRequireScreenOnToAuthPreferenceController.isChecked());
              mRequireScreenOnToAuthPreference.setOnPreferenceChangeListener(
@@ -1549,7 +1575,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
          }
  
          private void setupFingerprintUnlockCategoryPreferencesForScreenOffUnlock() {
-@@ -1017,11 +997,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -1017,11 +992,7 @@ public class FingerprintSettings extends SubSettings {
              mScreenOffUnlockUdfpsPreference.setChecked(
                      mScreenOffUnlockUdfpsPreferenceController.isChecked());
              mScreenOffUnlockUdfpsPreference.setOnPreferenceChangeListener(
@@ -1562,7 +1588,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
          }
  
          private void setupUseFingerprintToPreferences() {
-@@ -1051,8 +1027,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -1051,8 +1022,7 @@ public class FingerprintSettings extends SubSettings {
              if (!category.isVisible()) {
                  return;
              }
@@ -1572,7 +1598,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
  
              final FingerprintSettingsKeyguardUnlockPreferenceController fpUnlockController =
                      use(FingerprintSettingsKeyguardUnlockPreferenceController.class);
-@@ -1068,8 +1043,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -1068,8 +1038,7 @@ public class FingerprintSettings extends SubSettings {
          private void updatePreferencesAfterFingerprintRemoved() {
              updateAddPreference();
              updateUseFingerprintToEnableStatus();
@@ -1582,7 +1608,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
                  updateFingerprintUnlockCategoryVisibility();
              }
              updatePreferences();
-@@ -1091,7 +1065,12 @@ public class FingerprintSettings extends SubSettings {
+@@ -1091,7 +1060,12 @@ public class FingerprintSettings extends SubSettings {
              /* Disable preference if too many fingerprints added */
              final int max = getContext().getResources().getInteger(
                      com.android.internal.R.integer.config_fingerprintMaxTemplatesPerUser);
@@ -1596,7 +1622,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              // retryFingerprint() will be called when remove finishes
              // need to disable enroll or have a way to determine if enroll is in progress
              final boolean removalInProgress = mRemovalSidecar.inProgress();
-@@ -1165,6 +1144,9 @@ public class FingerprintSettings extends SubSettings {
+@@ -1165,6 +1139,9 @@ public class FingerprintSettings extends SubSettings {
          @Override
          public void onResume() {
              super.onResume();
@@ -1606,7 +1632,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              mInFingerprintLockout = false;
              // Make sure we reload the preference hierarchy since fingerprints may be added,
              // deleted or renamed.
-@@ -1181,7 +1163,12 @@ public class FingerprintSettings extends SubSettings {
+@@ -1181,7 +1158,12 @@ public class FingerprintSettings extends SubSettings {
          }
  
          private void updatePreferences() {
@@ -1620,7 +1646,16 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
              retryFingerprint();
          }
  
-@@ -1260,11 +1247,13 @@ public class FingerprintSettings extends SubSettings {
+@@ -1229,8 +1211,6 @@ public class FingerprintSettings extends SubSettings {
+             outState.putString(KEY_IS_LAUNCHING_EXT_PREF, mLaunchedExtPrefKey);
+             outState.putBoolean(KEY_HAS_FIRST_ENROLLED, mHasFirstEnrolled);
+             outState.putBoolean(KEY_HAS_RUN_CHALLENGE_INVOKER, mHasRunChallengeInvoker);
+-            outState.putBoolean(KEY_BIOMETRICS_AUTHENTICATION_REQUESTED,
+-                    mBiometricsAuthenticationRequested);
+             outState.putLong(KEY_GK_PW_HANDLE, mGkPwHandle);
+         }
+ 
+@@ -1260,11 +1240,13 @@ public class FingerprintSettings extends SubSettings {
  
          @Override
          public void onDeleteClick(FingerprintPreference p) {
@@ -1637,7 +1672,7 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
                  if (mRemovalSidecar.inProgress()) {
                      Log.d(TAG, "Fingerprint delete in progress, skipping");
                      return;
-@@ -1335,56 +1324,24 @@ public class FingerprintSettings extends SubSettings {
+@@ -1335,56 +1317,24 @@ public class FingerprintSettings extends SubSettings {
  
          @Override
          protected List<AbstractPreferenceController> createPreferenceControllers(Context context) {
@@ -1710,7 +1745,82 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..d8d6e72e27f385c3dbb0b7258d235aba
          }
  
          @Override
-@@ -1562,7 +1519,7 @@ public class FingerprintSettings extends SubSettings {
+@@ -1392,29 +1342,28 @@ public class FingerprintSettings extends SubSettings {
+             super.onActivityResult(requestCode, resultCode, data);
+             if (requestCode == CONFIRM_REQUEST || requestCode == CHOOSE_LOCK_GENERIC_REQUEST) {
+                 mLaunchedConfirm = false;
+-                if (resultCode == RESULT_FINISHED || resultCode == RESULT_OK) {
+-                    runChallengeGeneratedInvokers();
+-                    if (BiometricUtils.containsGatekeeperPasswordHandle(data)) {
+-                        mGkPwHandle = BiometricUtils.getGatekeeperPasswordHandle(data);
+-                        final Utils.BiometricStatus biometricAuthStatus =
+-                                Utils.requestBiometricAuthenticationForMandatoryBiometrics(
+-                                        getActivity(),
+-                                        mBiometricsAuthenticationRequested,
+-                                        mUserId);
+-                        if (biometricAuthStatus != Utils.BiometricStatus.NOT_ACTIVE) {
+-                            Utils.launchBiometricPromptForMandatoryBiometrics(this,
+-                                    BIOMETRIC_AUTH_REQUEST,
+-                                    mUserId, true /* hideBackground */);
+-                        } else {
+-                            handleAuthenticationSuccessful(mGkPwHandle);
+-                        }
+-                    } else {
+-                        Log.d(TAG, "Data null or GK PW missing");
+-                        finish();
+-                    }
+-                } else {
+-                    Log.d(TAG, "Password not confirmed");
++                if (resultCode != RESULT_FINISHED && resultCode != RESULT_OK) {
+                     finish();
++                    return;
++                }
++                final long handle = data == null ? 0L
++                        : GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data);
++                if (handle == 0L) {
++                    finish();
++                    return;
++                }
++                runChallengeGeneratedInvokers();
++                final Utils.BiometricStatus biometricAuthStatus =
++                        Utils.requestBiometricAuthenticationForMandatoryBiometrics(
++                                getActivity(), false /* biometricsAuthenticationRequested */,
++                                mUserId);
++                if (biometricAuthStatus != Utils.BiometricStatus.NOT_ACTIVE) {
++                    mLaunchedConfirm = true;
++                    mGkPwHandle = handle;
++                    Utils.launchBiometricPromptForMandatoryBiometrics(this,
++                            BIOMETRIC_AUTH_REQUEST, mUserId, true /* hideBackground */);
++                } else {
++                    handleAuthenticationSuccessful(handle);
+                 }
+             } else if (requestCode == ADD_FINGERPRINT_REQUEST) {
+                 mIsEnrolling = false;
+@@ -1459,14 +1408,17 @@ public class FingerprintSettings extends SubSettings {
+                 mHasFirstEnrolled = true;
+                 updateAddPreference();
+             } else if (requestCode == BIOMETRIC_AUTH_REQUEST) {
+-                mBiometricsAuthenticationRequested = false;
++                mLaunchedConfirm = false;
++                final long handle = mGkPwHandle;
++                mGkPwHandle = 0L;
++                if (handle == 0L) {
++                    finish();
++                    return;
++                }
+                 if (resultCode == RESULT_OK) {
+-                    if (mGkPwHandle == 0L) {
+-                        Log.e(TAG, "Gatekeeper password not set.");
+-                    } else {
+-                        handleAuthenticationSuccessful(mGkPwHandle);
+-                    }
++                    handleAuthenticationSuccessful(handle);
+                 } else {
++                    BiometricUtils.removeGatekeeperPasswordHandle(requireContext(), handle);
+                     if (resultCode
+                             == ConfirmDeviceCredentialActivity.BIOMETRIC_LOCKOUT_ERROR_RESULT) {
+                         IdentityCheckBiometricErrorDialog
+@@ -1562,7 +1514,7 @@ public class FingerprintSettings extends SubSettings {
          @Override
          public void onDestroy() {
              super.onDestroy();
@@ -7096,9 +7206,24 @@ index 7536fb442a210f9925254dffca7eea0b9ce54aaf..1a6996d0e8264abb3533d9d286c8a543
      public void intro_CheckGenerateChallenge() {
          setupFingerprintEnrollIntroWith(newGkPwHandleAndFromSettingsIntent());
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
-index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..9bb25ad705f8559cd0984fa54a0e261fe241a193 100644
+index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..4e2480b71b7bbca0faafb42b0cac07d5bc32c265 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
+@@ -16,13 +16,13 @@
+ 
+ package com.android.settings.biometrics.fingerprint;
+ 
++import static android.app.Activity.RESULT_OK;
+ import static android.hardware.fingerprint.FingerprintSensorProperties.TYPE_POWER_BUTTON;
+ import static android.hardware.fingerprint.FingerprintSensorProperties.TYPE_REAR;
+ import static android.hardware.fingerprint.FingerprintSensorProperties.TYPE_UDFPS_OPTICAL;
+ import static android.hardware.fingerprint.FingerprintSensorProperties.TYPE_UDFPS_ULTRASONIC;
+ 
+ import static com.android.settings.biometrics.BiometricEnrollBase.BIOMETRIC_AUTH_REQUEST;
+-import static com.android.settings.biometrics.BiometricEnrollBase.CONFIRM_REQUEST;
+ import static com.android.settings.biometrics.BiometricEnrollBase.RESULT_FINISHED;
+ import static com.android.settings.biometrics.fingerprint.FingerprintSettings.FingerprintSettingsFragment;
+ import static com.android.settings.biometrics.fingerprint.FingerprintSettings.FingerprintSettingsFragment.CHOOSE_LOCK_GENERIC_REQUEST;
 @@ -195,6 +195,18 @@ public class FingerprintSettingsFragmentTest {
          ShadowUtils.reset();
      }
@@ -7118,7 +7243,64 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..9bb25ad705f8559cd0984fa54a0e261f
      @Test
      public void testChooseLockKeyForFingerprint() {
          setUpFragment(true);
-@@ -326,6 +338,25 @@ public class FingerprintSettingsFragmentTest {
+@@ -209,16 +221,15 @@ public class FingerprintSettingsFragmentTest {
+     }
+ 
+     @Test
+-    @Ignore("b/353706169")
+     public void testLaunchBiometricPromptForFingerprint() {
+         when(mBiometricManager.canAuthenticate(PRIMARY_USER_ID,
+                 BiometricManager.Authenticators.IDENTITY_CHECK))
+                 .thenReturn(BiometricManager.BIOMETRIC_SUCCESS);
+-        doNothing().when(mFingerprintManager).generateChallenge(anyInt(), any());
+         when(mFingerprintManager.hasEnrolledFingerprints(anyInt())).thenReturn(true);
+-        setUpFragment(false);
++        setUpFragment(true);
++        doReturn(mBiometricManager).when(mActivity).getSystemService(BiometricManager.class);
+         ArgumentCaptor<Intent> intentArgumentCaptor = ArgumentCaptor.forClass(Intent.class);
+-        mFragment.onActivityResult(CONFIRM_REQUEST, RESULT_FINISHED,
++        mFragment.onActivityResult(CHOOSE_LOCK_GENERIC_REQUEST, RESULT_FINISHED,
+                 new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 1L));
+ 
+         verify(mFragment).startActivityForResult(intentArgumentCaptor.capture(),
+@@ -227,6 +238,36 @@ public class FingerprintSettingsFragmentTest {
+         final Intent intent = intentArgumentCaptor.getValue();
+         assertThat(intent.getComponent().getClassName()).isEqualTo(
+                 ConfirmDeviceCredentialActivity.InternalActivity.class.getName());
++        mFragment.onStop();
++
++        verify(mActivity, never()).finish();
++        verify(mFingerprintManager, never()).generateChallenge(anyInt(), any());
++        mFragment.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_OK, null);
++        verify(mFingerprintManager).generateChallenge(eq(PRIMARY_USER_ID), any());
++    }
++
++    @Test
++    public void emptyCredentialHandle_closesBeforePrompt() {
++        setUpFragment(true);
++        doNothing().when(mFragment).finish();
++
++        mFragment.onActivityResult(CHOOSE_LOCK_GENERIC_REQUEST, RESULT_FINISHED,
++                new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 0L));
++
++        verify(mFragment).finish();
++        verify(mFragment, never()).startActivityForResult(any(), eq(BIOMETRIC_AUTH_REQUEST));
++        verify(mFingerprintManager, never()).generateChallenge(anyInt(), any());
++    }
++
++    @Test
++    public void identityCheckWithoutPendingCredential_closesSettings() {
++        setUpFragment(true);
++        doNothing().when(mFragment).finish();
++
++        mFragment.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_OK, null);
++
++        verify(mFragment).finish();
++        verify(mFingerprintManager, never()).generateChallenge(anyInt(), any());
+     }
+ 
+     // Test the case when FingerprintAuthenticateSidecar receives an error callback from the
+@@ -326,6 +367,25 @@ public class FingerprintSettingsFragmentTest {
          mFragment.onResume();
      }
  
@@ -7144,7 +7326,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..9bb25ad705f8559cd0984fa54a0e261f
      @Ignore("b/315519360")
      @Test
      public void testFragmentVisibleWhenNoHardwareDetected() {
-@@ -478,6 +509,19 @@ public class FingerprintSettingsFragmentTest {
+@@ -478,6 +538,19 @@ public class FingerprintSettingsFragmentTest {
          assertThat(screenOffUnlockPerf.isVisible()).isFalse();
      }
  
