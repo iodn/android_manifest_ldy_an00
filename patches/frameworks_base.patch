@@ -129,10 +129,10 @@ index 4d3e467357612383a1f9541795c30c2c51e7c197..b6d7d52a76334331a06455d8d0e08481
       */
 diff --git a/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..543982c8cdc2133023a4195022d8866d107b6be0
+index 0000000000000000000000000000000000000000..428b61e9963bceced8ac8813e83b7cdd5208d4a4
 --- /dev/null
 +++ b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
-@@ -0,0 +1,1197 @@
+@@ -0,0 +1,1207 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -438,7 +438,8 @@ index 0000000000000000000000000000000000000000..543982c8cdc2133023a4195022d8866d
 +        final IBinder.DeathRecipient mClientDeath = () -> fail("client-death", "none");
 +        volatile boolean mFailed;
 +        volatile boolean mClosed;
-+        Object mDeadline;
++        final Handler mDeadlines = mDeadlineHandler == null ? Deadlines.HANDLER : mDeadlineHandler;
++        Runnable mDeadline;
 +        Object mQuery;
 +        boolean mReady;
 +        boolean mStartupDrainPending;
@@ -617,21 +618,30 @@ index 0000000000000000000000000000000000000000..543982c8cdc2133023a4195022d8866d
 +        }
 +
 +        void armDeadline(long delay) {
-+            final Object key = new Object();
-+            synchronized (mDeadlineLock) { mDeadline = key; }
-+            Handler deadlines = mDeadlineHandler == null ? Deadlines.HANDLER : mDeadlineHandler;
-+            deadlines.postDelayed(() -> {
-+                boolean expired;
-+                synchronized (mDeadlineLock) {
-+                    expired = mDeadline == key && !mFailed && !mClosed;
-+                    if (expired) { mDeadline = null; mFailed = true; }
-+                }
-+                if (expired) finishFailure("deadline", "none");
-+            }, delay);
++            synchronized (mDeadlineLock) {
++                if (mFailed || mClosed) return;
++                clearDeadline();
++                mDeadline = new Runnable() {
++                    @Override public void run() {
++                        synchronized (mDeadlineLock) {
++                            // A superseded timer may already have left the handler queue.
++                            if (mDeadline != this || mFailed || mClosed) return;
++                            mDeadline = null;
++                            mFailed = true;
++                        }
++                        finishFailure("deadline", "none");
++                    }
++                };
++                mDeadlines.postDelayed(mDeadline, delay);
++            }
 +        }
 +
 +        void clearDeadline() {
-+            synchronized (mDeadlineLock) { mDeadline = null; }
++            synchronized (mDeadlineLock) {
++                if (mDeadline == null) return;
++                mDeadlines.removeCallbacks(mDeadline);
++                mDeadline = null;
++            }
 +        }
 +
 +        void fail() { fail("protocol", "none"); }
@@ -640,7 +650,7 @@ index 0000000000000000000000000000000000000000..543982c8cdc2133023a4195022d8866d
 +            synchronized (mDeadlineLock) {
 +                if (mFailed || mClosed) return;
 +                mFailed = true;
-+                mDeadline = null;
++                clearDeadline();
 +            }
 +            finishFailure(origin, exceptionClass);
 +        }
@@ -4092,10 +4102,10 @@ index 0000000000000000000000000000000000000000..77d10dc38fcbd26a74b4c9b1fd8b1495
 +rule android.hardware.face.HonorLdyAn00Face** org.lineageos.honorface.test.HonorLdyAn00Face@1
 diff --git a/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a62410a99b28fb91faf274e5e852ae88b95bb8c
+index 0000000000000000000000000000000000000000..41451a0658b3ef366d6fda8216dd97aeebf42dee
 --- /dev/null
 +++ b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
-@@ -0,0 +1,1824 @@
+@@ -0,0 +1,1834 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -4527,6 +4537,16 @@ index 0000000000000000000000000000000000000000..2a62410a99b28fb91faf274e5e852ae8
 +        mVendor.removedResult(0, 0); mLooper.dispatchAll();
 +        mVendor.cancelAck(3); mLooper.dispatchAll();
 +        assertArrayEquals(new int[]{11}, mCallback.removed);
++    }
++
++    @Test public void completedUnlockLeavesNoPendingDeadlineCallbacks() throws Exception {
++        ISession session = session();
++        session.authenticate(0); mLooper.dispatchAll();
++        mVendor.authResult(11, 0); mLooper.dispatchAll();
++        mVendor.cancelAck(2); mLooper.dispatchAll();
++        assertEquals(1, mCallback.authSucceeded);
++        mDeadlines.moveTimeForward(120_001);
++        assertEquals(0, mDeadlines.dispatchAll());
 +    }
 +
 +    @Test public void authGuidanceIsScopedToOneRunningAttempt() throws Exception {
