@@ -830,7 +830,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..f6ddadbd008c3d45f962f3d32176ea3a
  
      @Override
 diff --git a/src/com/android/settings/biometrics/face/FaceSettings.java b/src/com/android/settings/biometrics/face/FaceSettings.java
-index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174b471a81b 100644
+index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d1a423974 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettings.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettings.java
 @@ -29,6 +29,7 @@ import static com.android.settings.biometrics.BiometricEnrollBase.EXTRA_KEY_CHAL
@@ -866,11 +866,13 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
      private byte[] mToken;
      private FaceSettingsAttentionPreferenceController mAttentionController;
      private FaceSettingsRemoveButtonPreferenceController mRemoveController;
-@@ -123,13 +126,15 @@ public class FaceSettings extends DashboardFragment {
+@@ -123,13 +126,17 @@ public class FaceSettings extends DashboardFragment {
      private FaceFeatureProvider mFaceFeatureProvider;
  
      private boolean mConfirmingPassword;
 -    private boolean mBiometricsAuthenticationRequested;
++    // GenerateChallengeCallback stays with this fragment across configuration changes.
++    private boolean mGeneratingChallenge;
 +    private long mPendingGatekeeperHandle;
  
      private final FaceSettingsRemoveButtonPreferenceController.Listener mRemovalListener = () -> {
@@ -884,7 +886,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
          }
  
          // Hide the "remove" button and show the "set up face authentication" button.
-@@ -174,7 +179,10 @@ public class FaceSettings extends DashboardFragment {
+@@ -174,7 +181,10 @@ public class FaceSettings extends DashboardFragment {
      public void onSaveInstanceState(Bundle outState) {
          super.onSaveInstanceState(outState);
          outState.putByteArray(KEY_TOKEN, mToken);
@@ -895,7 +897,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
      }
  
      @Override
-@@ -200,7 +208,7 @@ public class FaceSettings extends DashboardFragment {
+@@ -200,7 +210,7 @@ public class FaceSettings extends DashboardFragment {
              // only allow these extras when called internally by Settings
              mToken = getIntent().getByteArrayExtra(KEY_TOKEN);
              mSensorId = getIntent().getIntExtra(BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, -1);
@@ -904,7 +906,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
              mUserId = getIntent().getIntExtra(Intent.EXTRA_USER_ID, UserHandle.myUserId());
          }
  
-@@ -302,7 +310,11 @@ public class FaceSettings extends DashboardFragment {
+@@ -302,7 +312,11 @@ public class FaceSettings extends DashboardFragment {
  
          if (savedInstanceState != null) {
              mToken = savedInstanceState.getByteArray(KEY_TOKEN);
@@ -916,7 +918,16 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
          }
  
          if (Flags.biometricsOnboardingEducation()) {
-@@ -386,22 +398,27 @@ public class FaceSettings extends DashboardFragment {
+@@ -349,7 +363,7 @@ public class FaceSettings extends DashboardFragment {
+     public void onResume() {
+         super.onResume();
+ 
+-        if (mToken == null && !mConfirmingPassword) {
++        if (mToken == null && !mConfirmingPassword && !mGeneratingChallenge) {
+             final ChooseLockSettingsHelper.Builder builder =
+                     new ChooseLockSettingsHelper.Builder(getActivity(), this);
+             final boolean launched = builder.setRequestCode(CONFIRM_REQUEST)
+@@ -386,22 +400,27 @@ public class FaceSettings extends DashboardFragment {
          super.onActivityResult(requestCode, resultCode, data);
  
          if (requestCode == CONFIRM_REQUEST || requestCode == CHOOSE_LOCK_GENERIC_REQUEST) {
@@ -957,7 +968,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
              }
          } else if (requestCode == ENROLL_REQUEST) {
              if (resultCode == RESULT_TIMEOUT) {
-@@ -409,8 +426,16 @@ public class FaceSettings extends DashboardFragment {
+@@ -409,8 +428,16 @@ public class FaceSettings extends DashboardFragment {
                  finish();
              }
          } else if (requestCode == BIOMETRIC_AUTH_REQUEST) {
@@ -976,7 +987,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
                  if (resultCode == ConfirmDeviceCredentialActivity.BIOMETRIC_LOCKOUT_ERROR_RESULT) {
                      IdentityCheckBiometricErrorDialog
                              .showBiometricErrorDialogAndFinishActivityOnDismiss(getActivity(),
-@@ -420,73 +445,65 @@ public class FaceSettings extends DashboardFragment {
+@@ -420,73 +447,68 @@ public class FaceSettings extends DashboardFragment {
                  }
              }
          } else if (requestCode == AUTO_ADD_FACE_REQUEST) {
@@ -1032,13 +1043,17 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
              updateFaceAddAndRemovePreference(true);
 +            final GatekeeperPasswordProvider provider = new GatekeeperPasswordProvider(
 +                    new LockPatternUtils(requireContext()));
++            mConfirmingPassword = false;
++            mGeneratingChallenge = true;
              mFaceManager.generateChallenge(mUserId, (sensorId, userId, challenge) -> {
 -                mToken = BiometricUtils.requestGatekeeperHat(getPrefContext(), data,
 -                        mUserId,
 -                        challenge);
++                mGeneratingChallenge = false;
 +                final Activity activity = getActivity();
 +                try {
-+                    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
++                    if (activity == null || activity.isFinishing() || activity.isDestroyed()
++                            || activity.isChangingConfigurations()) {
 +                        mFaceManager.revokeChallenge(sensorId, userId, challenge);
 +                        return;
 +                    }
@@ -1055,7 +1070,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
 -                BiometricUtils.removeGatekeeperPasswordHandle(getPrefContext(), data);
                  mAttentionController.setToken(mToken);
                  mEnrollController.setToken(mToken);
-                 mConfirmingPassword = false;
+-                mConfirmingPassword = false;
              });
          } else {
 -            if (!GatekeeperPasswordProvider.containsGatekeeperPasswordHandle(data)) {
@@ -1080,7 +1095,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..0f0e0d82bc3772cf63e11bf68b321174
              startActivityForResult(intent, AUTO_ADD_FACE_REQUEST);
          }
      }
-@@ -498,10 +515,10 @@ public class FaceSettings extends DashboardFragment {
+@@ -498,10 +520,10 @@ public class FaceSettings extends DashboardFragment {
          if (!mEnrollController.isClicked() && !getActivity().isChangingConfigurations()
                  && !mConfirmingPassword) {
              // Revoke challenge and finish
@@ -7148,10 +7163,10 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..ea430da7c9f45a101cd2e607dc543da9
  }
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..03dd61581684763c9262304f608c082b628f108c
+index 0000000000000000000000000000000000000000..88706b23874c33235b7617096bf6c3b99b4dfa3f
 --- /dev/null
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,272 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -7183,6 +7198,7 @@ index 0000000000000000000000000000000000000000..03dd61581684763c9262304f608c082b
 +import android.content.Intent;
 +import android.hardware.biometrics.BiometricManager;
 +import android.hardware.face.FaceManager;
++import android.os.Bundle;
 +
 +import androidx.fragment.app.FragmentActivity;
 +import androidx.preference.Preference;
@@ -7351,6 +7367,29 @@ index 0000000000000000000000000000000000000000..03dd61581684763c9262304f608c082b
 +        assertThat(ShadowExpiredGatekeeperHandle.removedHandle).isEqualTo(42L);
 +        assertThat((byte[]) ReflectionHelpers.getField(settings, "mToken")).isNull();
 +        verify(settings).finish();
++    }
++
++    @Test
++    @Config(shadows = ShadowExpiredGatekeeperHandle.class)
++    public void rotateWhileGeneratingChallenge_newScreenDoesNotWaitForOldCallback() {
++        FaceSettings settings = awaitingEnrollment();
++        FragmentActivity host = Robolectric.buildActivity(FragmentActivity.class).setup().get();
++        doReturn(host).when(settings).getContext();
++        FaceManager faces = ReflectionHelpers.getField(settings, "mFaceManager");
++        doReturn(true).when(faces).hasEnrolledTemplates(0);
++        ReflectionHelpers.setField(settings, "mPendingGatekeeperHandle", 42L);
++        settings.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_OK, null);
++        Bundle savedState = new Bundle();
++
++        settings.onSaveInstanceState(savedState);
++        ArgumentCaptor<FaceManager.GenerateChallengeCallback> callback =
++                ArgumentCaptor.forClass(FaceManager.GenerateChallengeCallback.class);
++        verify(faces).generateChallenge(eq(0), callback.capture());
++        callback.getValue().onGenerateChallengeResult(7, 0, 1234L);
++
++        verify(faces).revokeChallenge(7, 0, 1234L);
++        assertThat(ShadowExpiredGatekeeperHandle.removedHandle).isEqualTo(42L);
++        assertThat(savedState.getBoolean("confirming_password")).isFalse();
 +    }
 +
 +    @Test
