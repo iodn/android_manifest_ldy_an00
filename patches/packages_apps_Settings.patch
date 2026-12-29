@@ -520,6 +520,30 @@ index 0000000000000000000000000000000000000000..0a74c60b157322d952eeeee74ed09601
 +        mRevoke.revoke(mSensorId, mUserId, mChallenge);
 +    }
 +}
+diff --git a/src/com/android/settings/biometrics/face/FaceEnrollEducation.java b/src/com/android/settings/biometrics/face/FaceEnrollEducation.java
+index e5214676e56c36ac7299b9d9f070fcdc29dc9316..cc6cf5f2f3f9bebaad9090bb5c23aebabe5117d1 100644
+--- a/src/com/android/settings/biometrics/face/FaceEnrollEducation.java
++++ b/src/com/android/settings/biometrics/face/FaceEnrollEducation.java
+@@ -27,6 +27,7 @@ import android.content.ComponentName;
+ import android.content.Intent;
+ import android.content.res.Configuration;
+ import android.graphics.Rect;
++import android.hardware.face.Face;
+ import android.hardware.face.FaceManager;
+ import android.os.Bundle;
+ import android.os.Handler;
+@@ -327,8 +328,9 @@ public class FaceEnrollEducation extends BiometricEnrollBase {
+         // if they've met the max limit.
+         final int max = getResources().getInteger(
+                 com.android.internal.R.integer.config_faceMaxTemplatesPerUser);
+-        final int numEnrolledFaces = mFaceManager.getEnrolledFaces(mUserId).size();
+-        if (numEnrolledFaces >= max) {
++        final List<Face> faces =
++                mFaceManager == null ? null : mFaceManager.getEnrolledFaces(mUserId);
++        if (faces == null || faces.size() >= max) {
+             finish();
+         }
+     }
 diff --git a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
 index 21438312ae3d9519ab1de4f89e313c37c75f55a3..18ff32c5550a5e9b21e403278518f44003723e94 100644
 --- a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
@@ -6036,6 +6060,45 @@ index 0000000000000000000000000000000000000000..563c55a3eb05f6bc578cf764efabe73f
 +        assertArrayEquals(new byte[]{1, 2, 3}, state.getByteArray("hw_auth_token"));
 +    }
 +}
+diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollEducationTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollEducationTest.java
+index 45c1b2bf303f7633620c68bb13ce670ecd8f5695..ec15635fb62b00c4e557789dd3893e5d53e0a542 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollEducationTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollEducationTest.java
+@@ -33,6 +33,7 @@ import static com.android.settings.biometrics.BiometricUtils.DEVICE_POSTURE_UNKN
+ import static com.google.common.truth.Truth.assertThat;
+ 
+ import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyInt;
+ import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+@@ -69,6 +70,7 @@ import org.junit.Test;
+ import org.junit.runner.RunWith;
+ import org.mockito.Mock;
+ import org.mockito.MockitoAnnotations;
++import org.robolectric.Robolectric;
+ import org.robolectric.RobolectricTestRunner;
+ import org.robolectric.annotation.Config;
+ import org.robolectric.shadows.ShadowLooper;
+@@ -150,6 +152,18 @@ public class FaceEnrollEducationTest {
+         });
+     }
+ 
++    @Test
++    public void unavailableTemplates_returnsToIntroduction() {
++        when(mFaceManager.getEnrolledFaces(anyInt())).thenReturn(null);
++        Intent intent = new Intent().putExtra(
++                ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[0]);
++
++        TestFaceEnrollEducation activity = Robolectric.buildActivity(
++                TestFaceEnrollEducation.class, intent).create().start().resume().get();
++
++        assertThat(activity.isFinishing()).isTrue();
++    }
++
+     @Test
+     public void testFaceEnrollEducation_hasDescription() {
+         setupActivity();
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..5ed150b1766634866e6b6d9f42104fea1bed7b3b 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
