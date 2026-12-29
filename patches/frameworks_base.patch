@@ -2310,10 +2310,10 @@ index 2c6371c5d2245541f08274003c8380b39fd7f2d0..81a2183df6b47588bfdeae33b75d22d2
              Slog.i(TAG, "getIFingerprint fqName is mapped: " + fqName + "->" + fqNameMapped);
 diff --git a/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java b/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0aa0045a1e6c5fb3ea57dc7d4a3b3a17ca195ef
+index 0000000000000000000000000000000000000000..31e0c4eea7b3b6599dd414b5da4cc7e4a2ecd0fb
 --- /dev/null
 +++ b/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java
-@@ -0,0 +1,543 @@
+@@ -0,0 +1,545 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -2670,9 +2670,11 @@ index 0000000000000000000000000000000000000000..c0aa0045a1e6c5fb3ea57dc7d4a3b3a1
 +            if (binder == null) throw new RemoteException("Missing Honor fingerprint TP backend");
 +            Rpc touch = new Rpc(binder, descriptor);
 +            touch.requireIdentity(1, "842c154279f441f2f4cbc3386520859e725978de");
++            // A terminal disable may have used a dead TP binder. Never retry under our lock.
++            LdyAn00FingerprintTouchMode.retryCleanup(enabled -> setTouchMode(touch, enabled));
 +            LdyAn00FingerprintTouchMode.Token token;
 +            synchronized (this) {
-+                if (mClosed || mExpired || mOperation != null) {
++                if (mClosed || mExpired || LdyAn00FingerprintTouchMode.owns(mOperation)) {
 +                    throw new RemoteException("Fingerprint session is closed or not quiescent");
 +                }
 +                token = LdyAn00FingerprintTouchMode.reserve(
@@ -2880,10 +2882,10 @@ index 0000000000000000000000000000000000000000..94624b8d4e983285db4ad220bcbe1e9f
 +}
 diff --git a/core/java/android/hardware/fingerprint/LdyAn00FingerprintTouchMode.java b/core/java/android/hardware/fingerprint/LdyAn00FingerprintTouchMode.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3633ee66dbbb60afbe4aacf7dca9e5aad8b50650
+index 0000000000000000000000000000000000000000..c29509a35cd96c3c6fd6f88b6fb29ef0cf46f471
 --- /dev/null
 +++ b/core/java/android/hardware/fingerprint/LdyAn00FingerprintTouchMode.java
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,150 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -2918,7 +2920,7 @@ index 0000000000000000000000000000000000000000..3633ee66dbbb60afbe4aacf7dca9e5aa
 +            token.clean = false; // A failed setter may still change the remote mode.
 +            token.writing = true;
 +        }
-+        boolean enabled = write(token, true);
++        boolean enabled = write(token.setter, true);
 +        boolean stopping;
 +        synchronized (LOCK) {
 +            token.writing = false;
@@ -2992,7 +2994,23 @@ index 0000000000000000000000000000000000000000..3633ee66dbbb60afbe4aacf7dca9e5aa
 +            releaseIfDone(token);
 +        }
 +        if (!cleanup) return; // In-flight enable/disable owns the eventual cleanup.
-+        boolean clean = write(token, false);
++        finishCleanup(token, token.setter);
++    }
++
++    /** Retry a failed terminal disable with a freshly verified TP connection. */
++    static void retryCleanup(Setter setter) {
++        Token token;
++        synchronized (LOCK) {
++            token = sOwner;
++            if (token == null || !token.quiesced || token.calls != 0
++                    || token.clean || token.writing) return;
++            token.writing = true;
++        }
++        finishCleanup(token, setter);
++    }
++
++    private static void finishCleanup(Token token, Setter setter) {
++        boolean clean = write(setter, false);
 +        synchronized (LOCK) {
 +            token.writing = false;
 +            token.clean = clean;
@@ -3013,8 +3031,8 @@ index 0000000000000000000000000000000000000000..3633ee66dbbb60afbe4aacf7dca9e5aa
 +                && token.clean && !token.writing && token.calls == 0) sOwner = null;
 +    }
 +
-+    private static boolean write(Token token, boolean enabled) {
-+        try { return token.setter.set(enabled); }
++    private static boolean write(Setter setter, boolean enabled) {
++        try { return setter.set(enabled); }
 +        catch (RuntimeException failure) { return false; }
 +    }
 +}
@@ -6335,10 +6353,10 @@ index 0000000000000000000000000000000000000000..8c2d88c482aaa2b6403dc95e86b39d31
 +}
 diff --git a/core/tests/host/ldy_an00_fingerprint/TouchModeHostTest.java b/core/tests/host/ldy_an00_fingerprint/TouchModeHostTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f48b80a5aa4dfdf7040a5e566ef6664978fcf297
+index 0000000000000000000000000000000000000000..caf4d794646cb56ee79842633d78134eaa96792c
 --- /dev/null
 +++ b/core/tests/host/ldy_an00_fingerprint/TouchModeHostTest.java
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,225 @@
 +package android.hardware.fingerprint;
 +
 +import java.util.ArrayList;
@@ -6405,10 +6423,14 @@ index 0000000000000000000000000000000000000000..f48b80a5aa4dfdf7040a5e566ef66649
 +        check(!LdyAn00FingerprintTouchMode.owns(cancel));
 +
 +        calls.clear();
-+        LdyAn00FingerprintTouchMode.Token waiting = start(calls);
++        LdyAn00FingerprintTouchMode.Token waiting = LdyAn00FingerprintTouchMode.reserve(
++                enabled -> { calls.add(enabled); return enabled || calls.size() == 3; });
++        check(LdyAn00FingerprintTouchMode.enable(waiting));
++        LdyAn00FingerprintTouchMode.finishStart(waiting);
 +        check(LdyAn00FingerprintTouchMode.claimCancel(waiting));
 +        LdyAn00FingerprintTouchMode.stop(waiting, false);
 +        LdyAn00FingerprintTouchMode.finishCall(waiting); // Cancel return alone isn't terminal.
++        LdyAn00FingerprintTouchMode.retryCleanup(enabled -> { throw new AssertionError(); });
 +        check(LdyAn00FingerprintTouchMode.owns(waiting));
 +        check(LdyAn00FingerprintTouchMode.reserve(enabled -> true) == null);
 +        LdyAn00FingerprintTouchMode.stop(waiting, true); // Error/close/death acknowledgement.
@@ -6423,6 +6445,44 @@ index 0000000000000000000000000000000000000000..f48b80a5aa4dfdf7040a5e566ef66649
 +        LdyAn00FingerprintTouchMode.stop(timed, true);
 +        LdyAn00FingerprintTouchMode.finishCall(timed);
 +        check(!LdyAn00FingerprintTouchMode.owns(timed));
++
++        // A new session can retry a failed disable through the current verified TP service.
++        // An in-flight native call or a missing terminal callback must still block takeover.
++        calls.clear();
++        LdyAn00FingerprintTouchMode.Token lost = LdyAn00FingerprintTouchMode.reserve(
++                enabled -> { calls.add(enabled); return enabled; });
++        check(LdyAn00FingerprintTouchMode.enable(lost));
++        LdyAn00FingerprintTouchMode.finishStart(lost);
++        check(LdyAn00FingerprintTouchMode.claimCancel(lost));
++        LdyAn00FingerprintTouchMode.stop(lost, false);
++        LdyAn00FingerprintTouchMode.retryCleanup(enabled -> { throw new AssertionError(); });
++        LdyAn00FingerprintTouchMode.stop(lost, true);
++        LdyAn00FingerprintTouchMode.retryCleanup(enabled -> { throw new AssertionError(); });
++        LdyAn00FingerprintTouchMode.finishCall(lost);
++        LdyAn00FingerprintTouchMode.retryCleanup(enabled -> {
++            check(!enabled);
++            throw new IllegalStateException("TP restarting");
++        });
++        check(LdyAn00FingerprintTouchMode.owns(lost));
++        CountDownLatch retrying = new CountDownLatch(1);
++        CountDownLatch finishRetry = new CountDownLatch(1);
++        Thread retry = thread(() -> LdyAn00FingerprintTouchMode.retryCleanup(enabled -> {
++            check(!enabled);
++            calls.add(enabled);
++            retrying.countDown();
++            await(finishRetry);
++            return true;
++        }));
++        retry.start(); await(retrying);
++        LdyAn00FingerprintTouchMode.retryCleanup(enabled -> { throw new AssertionError(); });
++        check(LdyAn00FingerprintTouchMode.reserve(enabled -> true) == null);
++        finishRetry.countDown(); join(retry);
++        check(!LdyAn00FingerprintTouchMode.owns(lost));
++        LdyAn00FingerprintTouchMode.Token recovered = start(calls);
++        LdyAn00FingerprintTouchMode.stop(lost, true);
++        LdyAn00FingerprintTouchMode.retryCleanup(enabled -> { throw new AssertionError(); });
++        check(calls.equals(Arrays.asList(true, false, false, false, true)));
++        LdyAn00FingerprintTouchMode.stop(recovered, true);
 +
 +        boolean[] cleanup = {false};
 +        LdyAn00FingerprintTouchMode.Token dirty = LdyAn00FingerprintTouchMode.reserve(
