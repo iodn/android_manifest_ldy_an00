@@ -466,7 +466,7 @@ index 0000000000000000000000000000000000000000..0a74c60b157322d952eeeee74ed09601
 +    }
 +}
 diff --git a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
-index 21438312ae3d9519ab1de4f89e313c37c75f55a3..9e394ebc7375956d0836967b3a121b7fe8a7ff96 100644
+index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b119f5e382a 100644
 --- a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
 +++ b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
 @@ -31,6 +31,8 @@ import android.hardware.biometrics.SensorProperties;
@@ -525,7 +525,26 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..9e394ebc7375956d0836967b3a121b7f
  
          if (savedInstanceState == null
                  && !WizardManagerHelper.isAnySetupWizard(getIntent())
-@@ -220,6 +246,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -195,10 +221,15 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+                                 return;
+                             }
+ 
+-                            boolean isFaceStrong = sensors.get(0).sensorStrength
++                            final boolean isFaceStrong = sensors.get(0).sensorStrength
+                                     == SensorProperties.STRENGTH_STRONG;
+-                            mIsFaceStrong = isFaceStrong;
+-                            onFaceStrengthChanged();
++                            runOnUiThread(() -> {
++                                if (isFinishing() || isDestroyed()) {
++                                    return;
++                                }
++                                mIsFaceStrong = isFaceStrong;
++                                onFaceStrengthChanged();
++                            });
+                         }
+                     });
+         }
+@@ -220,6 +251,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
                  // We either block on generateChallenge, or need to gray out the "next" button until
                  // the challenge is ready. Let's just do this for now.
                  mFaceManager.generateChallenge(mUserId, (sensorId, userId, challenge) -> {
@@ -533,7 +552,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..9e394ebc7375956d0836967b3a121b7f
                      if (mTimeoutRunnable != null) {
                          mHandler.removeCallbacks(mTimeoutRunnable);
                      }
-@@ -269,8 +296,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -269,8 +301,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
          startActivity(intent);
      }
  
@@ -555,7 +574,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..9e394ebc7375956d0836967b3a121b7f
          super.onDestroy();
          if (mTimeoutRunnable != null) {
              mHandler.removeCallbacks(mTimeoutRunnable);
-@@ -523,7 +563,11 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -523,7 +568,11 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
              callback.onChallengeGenerated(0, 0, 0L);
              return;
          }
@@ -5448,6 +5467,37 @@ index 0000000000000000000000000000000000000000..563c55a3eb05f6bc578cf764efabe73f
 +        assertArrayEquals(new byte[]{1, 2, 3}, state.getByteArray("hw_auth_token"));
 +    }
 +}
+diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
+index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..7f29e1320e03cbd28ce2f1b5f69b3d83d5f98a1f 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
+@@ -113,6 +113,8 @@ import org.robolectric.shadows.ShadowBiometricManager;
+ 
+ import java.util.ArrayList;
+ import java.util.List;
++import java.util.concurrent.FutureTask;
++import java.util.concurrent.TimeUnit;
+ 
+ @RunWith(RobolectricTestRunner.class)
+ @Config(shadows = {
+@@ -453,8 +455,16 @@ public class FaceEnrollIntroductionTest {
+                 true /* supportsFaceDetection */,
+                 true /* supportsSelfIllumination */,
+                 false /* resetLockoutRequiresChallenge */));
+-        mCaptor.getValue().onAllAuthenticatorsRegistered(props);
++        FutureTask<Void> registration = new FutureTask<>(() -> {
++            mCaptor.getValue().onAllAuthenticatorsRegistered(props);
++            return null;
++        });
++        new Thread(registration).start();
++        registration.get(5, TimeUnit.SECONDS);
+ 
++        assertThat(mActivity.findViewById(R.id.info_row_less_secure).getVisibility()).isEqualTo(
++                View.GONE);
++        Shadows.shadowOf(Looper.getMainLooper()).idle();
+         assertThat(getGlifLayout(mActivity).getDescriptionText().toString()).isEqualTo(
+                 mContext.getString(R.string.security_settings_face_enroll_introduction_message));
+         assertThat(mActivity.findViewById(R.id.info_row_less_secure).getVisibility()).isEqualTo(
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae36b3e0ce5
