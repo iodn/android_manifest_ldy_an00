@@ -369,6 +369,51 @@ index 5562158557e9ab4ac94536d6759e2dda7f77f785..1b378c1579ea4ac37c94b4de413d6831
          }
  
          @Override
+diff --git a/src/com/android/settings/biometrics/BiometricEnrollIntroduction.java b/src/com/android/settings/biometrics/BiometricEnrollIntroduction.java
+index 867320ae1741049a5cf3ca40ea9ed7af3ab574df..ccb30dab3956ef77193ad0088ab86e28d4191b98 100644
+--- a/src/com/android/settings/biometrics/BiometricEnrollIntroduction.java
++++ b/src/com/android/settings/biometrics/BiometricEnrollIntroduction.java
+@@ -230,6 +230,15 @@ public abstract class BiometricEnrollIntroduction extends BiometricEnrollBase
+         mFooterBarMixin.setPrimaryButton(getPrimaryFooterButton());
+         mFooterBarMixin.setSecondaryButton(getSecondaryFooterButton(), true /* usePrimaryStyle */);
+ 
++        // The scroll helper restores the consent buttons after layout, even on the limit screen.
++        if (checkMaxEnrolled() != 0) {
++            getSecondaryFooterButton().setVisibility(View.INVISIBLE);
++            return;
++        }
++        requireEnrollmentScroll(layout);
++    }
++
++    private void requireEnrollmentScroll(GlifLayout layout) {
+         final RequireScrollMixin requireScrollMixin = layout.getMixin(RequireScrollMixin.class);
+         requireScrollMixin.requireScrollWithButton(this,
+                 getPrimaryFooterButton(),
+@@ -258,9 +267,8 @@ public abstract class BiometricEnrollIntroduction extends BiometricEnrollBase
+                     });
+ 
+             final boolean isScrollNeeded = requireScrollMixin.isScrollingRequired();
+-            final boolean enrollmentCompleted = checkMaxEnrolled() != 0;
+             getSecondaryFooterButton().setVisibility(
+-                    !isScrollNeeded && !enrollmentCompleted ? View.VISIBLE : View.INVISIBLE);
++                    isScrollNeeded ? View.INVISIBLE : View.VISIBLE);
+         }
+     }
+ 
+@@ -286,6 +294,13 @@ public abstract class BiometricEnrollIntroduction extends BiometricEnrollBase
+ 
+         final int errorMsg = checkMaxEnrolled();
+         if (errorMsg == 0) {
++            // Enrollment may have become available since this screen was created.
++            final GlifLayout layout = getLayout();
++            if (layout.getMixin(RequireScrollMixin.class)
++                    .getOnRequireScrollStateChangedListener() == null) {
++                getPrimaryFooterButton().setText(this, getAgreeButtonTextRes());
++                requireEnrollmentScroll(layout);
++            }
+             mErrorText.setText(null);
+             mErrorText.setVisibility(View.GONE);
+             getNextButton().setVisibility(View.VISIBLE);
 diff --git a/src/com/android/settings/biometrics/face/FaceEnrollChallengeOwnership.java b/src/com/android/settings/biometrics/face/FaceEnrollChallengeOwnership.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..0a74c60b157322d952eeeee74ed0960158bb62b6
@@ -5525,7 +5570,7 @@ index 0000000000000000000000000000000000000000..563c55a3eb05f6bc578cf764efabe73f
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
-index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..7f29e1320e03cbd28ce2f1b5f69b3d83d5f98a1f 100644
+index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e91daf8280dfd8ad521d017d83310ec252eac0cc 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 @@ -113,6 +113,8 @@ import org.robolectric.shadows.ShadowBiometricManager;
@@ -5555,6 +5600,48 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..7f29e1320e03cbd28ce2f1b5f69b3d83
          assertThat(getGlifLayout(mActivity).getDescriptionText().toString()).isEqualTo(
                  mContext.getString(R.string.security_settings_face_enroll_introduction_message));
          assertThat(mActivity.findViewById(R.id.info_row_less_secure).getVisibility()).isEqualTo(
+@@ -536,20 +546,32 @@ public class FaceEnrollIntroductionTest {
+         setFaceManagerToHave(1 /* numEnrollments */);
+         final Intent intent = new Intent();
+         intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[0]);
++        intent.putExtra(BiometricEnrollBase.EXTRA_FROM_SETTINGS_SUMMARY, true);
+         mController = Robolectric.buildActivity(TestFaceEnrollIntroduction.class, intent);
+         mActivity = (TestFaceEnrollIntroduction) mController.get();
+-
+-        mController.create();
++        mController.setup();
+ 
+         FooterBarMixin footer = getGlifLayout(mActivity).getMixin(FooterBarMixin.class);
+-        FooterButton footerButton = footer.getSecondaryButton();
+-        final RequireScrollMixin requireScrollMixin = getGlifLayout(mActivity).getMixin(
+-                RequireScrollMixin.class);
+-        assertThat(footerButton.getVisibility()).isEqualTo(View.INVISIBLE);
++        assertThat(mActivity.isFinishing()).isFalse();
++        assertThat(footer.getSecondaryButton().getVisibility()).isEqualTo(View.INVISIBLE);
+ 
+-        requireScrollMixin.getOnRequireScrollStateChangedListener().onRequireScrollStateChanged(
+-                false);
+-        assertThat(footerButton.getVisibility()).isEqualTo(View.INVISIBLE);
++        BottomScrollView scroll = getGlifLayout(mActivity)
++                .findViewById(com.google.android.setupdesign.R.id.sud_scroll_view);
++        scroll.fullScroll(View.FOCUS_DOWN);
++        Shadows.shadowOf(Looper.getMainLooper()).idle();
++        assertThat(footer.getSecondaryButton().getVisibility()).isEqualTo(View.INVISIBLE);
++        assertThat(footer.getSecondaryButtonView().getVisibility()).isNotEqualTo(View.VISIBLE);
++        assertThat(footer.getPrimaryButtonView().getText().toString()).isEqualTo(
++                mContext.getString(R.string.done));
++
++        mController.pause();
++        setFaceManagerToHave(0 /* numEnrollments */);
++        mController.resume();
++        scroll.fullScroll(View.FOCUS_DOWN);
++        Shadows.shadowOf(Looper.getMainLooper()).idle();
++        assertThat(footer.getPrimaryButtonView().getText().toString()).isEqualTo(
++                mContext.getString(R.string.security_settings_face_enroll_introduction_agree));
++        assertThat(footer.getSecondaryButtonView().getVisibility()).isEqualTo(View.VISIBLE);
+     }
+ 
+     @Test
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae36b3e0ce5
