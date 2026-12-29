@@ -569,7 +569,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..9e394ebc7375956d0836967b3a121b7f
  
      @Override
 diff --git a/src/com/android/settings/biometrics/face/FaceSettings.java b/src/com/android/settings/biometrics/face/FaceSettings.java
-index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..80e6fe2ed3a958729bb0533fa1ab514671ca0966 100644
+index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..a6387fda3103f8c5fbf820233095ad0a86b229dc 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettings.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettings.java
 @@ -174,6 +174,8 @@ public class FaceSettings extends DashboardFragment {
@@ -591,6 +591,73 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..80e6fe2ed3a958729bb0533fa1ab5146
              mConfirmingPassword = savedInstanceState.getBoolean(KEY_CONFIRMING_PASSWORD);
          }
  
+@@ -386,22 +391,26 @@ public class FaceSettings extends DashboardFragment {
+         super.onActivityResult(requestCode, resultCode, data);
+ 
+         if (requestCode == CONFIRM_REQUEST || requestCode == CHOOSE_LOCK_GENERIC_REQUEST) {
+-            if (mToken == null && !BiometricUtils.containsGatekeeperPasswordHandle(data)) {
++            if (resultCode != RESULT_FINISHED && resultCode != RESULT_OK) {
++                finish();
++                return;
++            }
++            if (!GatekeeperPasswordProvider.containsGatekeeperPasswordHandle(data)
++                    || GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data) == 0L) {
+                 Log.e(TAG, "No credential");
+                 finish();
++                return;
+             }
+-            if (resultCode == RESULT_FINISHED || resultCode == RESULT_OK) {
+-                final Utils.BiometricStatus biometricAuthStatus =
+-                        Utils.requestBiometricAuthenticationForMandatoryBiometrics(getActivity(),
+-                                mBiometricsAuthenticationRequested,
+-                                mUserId);
+-                if (biometricAuthStatus != Utils.BiometricStatus.NOT_ACTIVE) {
+-                    Utils.launchBiometricPromptForMandatoryBiometrics(this,
+-                            BIOMETRIC_AUTH_REQUEST,
+-                            mUserId, true /* hideBackground */);
+-                } else {
+-                    enrollFaceIfNeeded(data);
+-                }
++            final Utils.BiometricStatus biometricAuthStatus =
++                    Utils.requestBiometricAuthenticationForMandatoryBiometrics(getActivity(),
++                            mBiometricsAuthenticationRequested,
++                            mUserId);
++            if (biometricAuthStatus != Utils.BiometricStatus.NOT_ACTIVE) {
++                Utils.launchBiometricPromptForMandatoryBiometrics(this,
++                        BIOMETRIC_AUTH_REQUEST,
++                        mUserId, true /* hideBackground */);
++            } else {
++                enrollFaceIfNeeded(data);
+             }
+         } else if (requestCode == ENROLL_REQUEST) {
+             if (resultCode == RESULT_TIMEOUT) {
+@@ -469,24 +478,14 @@ public class FaceSettings extends DashboardFragment {
+                 mConfirmingPassword = false;
+             });
+         } else {
+-            if (!GatekeeperPasswordProvider.containsGatekeeperPasswordHandle(data)) {
+-                Log.d(TAG, "Data null or GK PW missing");
+-                finish();
+-            }
+             Intent intent = new Intent();
+             intent.setClassName(SETTINGS_PACKAGE_NAME, FaceEnroll.class.getName());
+             intent.putExtra(SettingsBaseActivity.EXTRA_PAGE_TRANSITION_TYPE,
+                     SettingsTransitionHelper.TransitionType.TRANSITION_SLIDE);
+ 
+             intent.putExtra(Intent.EXTRA_USER_ID, mUserId);
+-            final Long gkPwHandle = GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data);
+-            if (gkPwHandle != null) {
+-                intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE,
+-                        gkPwHandle.longValue());
+-            } else {
+-                intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, mToken);
+-                intent.putExtra(BiometricEnrollBase.EXTRA_KEY_CHALLENGE, mChallenge);
+-            }
++            intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE,
++                    GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data));
+             startActivityForResult(intent, AUTO_ADD_FACE_REQUEST);
+         }
+     }
 diff --git a/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
 index 1c3653e152c98443bf95addbfb8187404d28c6cc..4d267def6a63c04826cd6f3be6df2fa32229fa79 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
@@ -5429,6 +5496,75 @@ index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae3
 +        when(factory.mFaceFeatureProvider.isAttentionSupported(context)).thenReturn(true);
 +
 +        assertThat(new FaceSettingsAttentionPreferenceController(context).isAvailable()).isTrue();
++    }
++}
+diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba333edd3e206a8d8adeb43e54d55474ea8f6d12
+--- /dev/null
++++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
+@@ -0,0 +1,63 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.settings.biometrics.face;
++
++import static android.app.Activity.RESULT_CANCELED;
++import static android.app.Activity.RESULT_OK;
++
++import static com.android.settings.biometrics.BiometricEnrollBase.CHOOSE_LOCK_GENERIC_REQUEST;
++import static com.android.settings.biometrics.BiometricEnrollBase.CONFIRM_REQUEST;
++
++import static org.mockito.Mockito.spy;
++import static org.mockito.Mockito.verify;
++
++import android.content.Intent;
++
++import com.android.settings.password.ChooseLockSettingsHelper;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++
++@RunWith(RobolectricTestRunner.class)
++public class FaceSettingsResultTest {
++    @Test
++    public void confirmationWithoutData_stopsBeforeRequestingAuthentication() {
++        FaceSettings settings = spy(new FaceSettings());
++
++        settings.onActivityResult(CONFIRM_REQUEST, RESULT_OK, null);
++
++        verify(settings).finish();
++    }
++
++    @Test
++    public void newLockWithoutHandle_stopsBeforeRequestingAuthentication() {
++        FaceSettings settings = spy(new FaceSettings());
++
++        settings.onActivityResult(CHOOSE_LOCK_GENERIC_REQUEST, RESULT_OK, new Intent());
++
++        verify(settings).finish();
++    }
++
++    @Test
++    public void confirmationWithEmptyHandle_exitsSettings() {
++        FaceSettings settings = spy(new FaceSettings());
++        Intent data = new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 0L);
++
++        settings.onActivityResult(CONFIRM_REQUEST, RESULT_OK, data);
++
++        verify(settings).finish();
++    }
++
++    @Test
++    public void canceledConfirmationWithData_exitsSettings() {
++        FaceSettings settings = spy(new FaceSettings());
++        Intent data = new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 42L);
++
++        settings.onActivityResult(CONFIRM_REQUEST, RESULT_CANCELED, data);
++
++        verify(settings).finish();
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
