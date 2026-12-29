@@ -1,15 +1,15 @@
 [
   {
-    "datetime": 1797056399,
+    "datetime": 1798515065,
     "files": [
       {
-        "filename": "lineage-24.0-20261212-UNOFFICIAL-ldy_an00.zip",
+        "filename": "lineage-24.0-20261229-UNOFFICIAL-ldy_an00.zip",
         "os_patch_level": "2026-12-01",
         "os_sdk_level": 37,
-        "ota_property_files": "payload_metadata.bin:3764:62225,payload.bin:3764:802901438,payload_properties.txt:802905260:154,apex_info.pb:1965:1569,care_map.pb:3581:136,metadata:69:842,metadata.pb:979:938                       ",
-        "sha256": "3128e65a7fd162026d55aba4ff51a0e80af7b603b175288f2bd099f13204e0a9",
-        "size": 802908315,
-        "url": "https://github.com/iodn/android_manifest_ldy_an00/releases/download/lineage-24.0-20261212-UNOFFICIAL-ldy_an00/lineage-24.0-20261212-UNOFFICIAL-ldy_an00.zip"
+        "ota_property_files": "payload_metadata.bin:3764:62225,payload.bin:3764:802900339,payload_properties.txt:802904161:154,apex_info.pb:1965:1569,care_map.pb:3581:136,metadata:69:842,metadata.pb:979:938                       ",
+        "sha256": "f62cba4b8ac97126b41da7f7e68908ee1e019eb561403eb0e25f80c9ec0b5fd5",
+        "size": 802907216,
+        "url": "https://github.com/iodn/android_manifest_ldy_an00/releases/download/lineage-24.0-20261229-UNOFFICIAL-ldy_an00/lineage-24.0-20261229-UNOFFICIAL-ldy_an00.zip"
       }
     ],
     "type": "UNOFFICIAL",
