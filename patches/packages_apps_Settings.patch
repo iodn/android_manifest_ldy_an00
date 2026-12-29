@@ -1401,7 +1401,7 @@ index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..06afc03b05fa4fefadbebccdf2401ca6
                      getApplicationContext()
                              .getResources()
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
-index be90827b789776057c231dad2c20dc8bb7579dcf..4e7fb71bdb8b4a4408ff85d95470aae5b59de7b0 100644
+index be90827b789776057c231dad2c20dc8bb7579dcf..ac5075e14d2ea56c7f276c2114f9e987d761f891 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
 +++ b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
 @@ -82,7 +82,6 @@ import androidx.preference.PreferenceCategory;
@@ -1873,7 +1873,51 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..4e7fb71bdb8b4a4408ff85d95470aae5
                      if (resultCode
                              == ConfirmDeviceCredentialActivity.BIOMETRIC_LOCKOUT_ERROR_RESULT) {
                          IdentityCheckBiometricErrorDialog
-@@ -1562,8 +1516,10 @@ public class FingerprintSettings extends SubSettings {
+@@ -1538,32 +1492,36 @@ public class FingerprintSettings extends SubSettings {
+                 mIsEnrolling = true;
+                 addFirstFingerprint(gkPwHandle);
+             } else {
+-                mFingerprintManager.generateChallenge(mUserId,
+-                        (sensorId, userId, challenge) -> {
+-                            final Activity activity = getActivity();
+-                            if (activity == null || activity.isFinishing()) {
+-                                // Stop everything
+-                                Log.w(TAG, "activity detach or finishing");
+-                                return;
+-                            }
+-
+-                            final GatekeeperPasswordProvider provider =
+-                                    new GatekeeperPasswordProvider(
+-                                            new LockPatternUtils(activity));
+-                            mToken = provider.requestGatekeeperHat(gkPwHandle, challenge,
+-                                    mUserId);
+-                            mChallenge = challenge;
+-                            provider.removeGatekeeperPasswordHandle(gkPwHandle);
+-                            updateAddPreference();
+-                        });
++                final GatekeeperPasswordProvider provider = new GatekeeperPasswordProvider(
++                        new LockPatternUtils(requireContext()));
++                mFingerprintManager.generateChallenge(mUserId, (sensorId, userId, challenge) -> {
++                    final Activity activity = getActivity();
++                    try {
++                        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
++                            mFingerprintManager.revokeChallenge(userId, challenge);
++                            return;
++                        }
++                        mToken = provider.requestGatekeeperHat(gkPwHandle, challenge, mUserId);
++                    } catch (BiometricUtils.GatekeeperCredentialNotMatchException e) {
++                        mFingerprintManager.revokeChallenge(userId, challenge);
++                        finish();
++                        return;
++                    } finally {
++                        provider.removeGatekeeperPasswordHandle(gkPwHandle);
++                    }
++                    mChallenge = challenge;
++                    updateAddPreference();
++                });
+             }
+         }
+ 
          @Override
          public void onDestroy() {
              super.onDestroy();
@@ -7313,7 +7357,7 @@ index 7536fb442a210f9925254dffca7eea0b9ce54aaf..1a6996d0e8264abb3533d9d286c8a543
      public void intro_CheckGenerateChallenge() {
          setupFingerprintEnrollIntroWith(newGkPwHandleAndFromSettingsIntent());
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
-index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013eb290d0d 100644
+index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f1c3c62ef6235a4b0d31e883a89f1ae54323934e 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
 @@ -16,13 +16,14 @@
@@ -7340,7 +7384,15 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013
  import static org.mockito.ArgumentMatchers.anyString;
  import static org.mockito.ArgumentMatchers.eq;
  import static org.mockito.Mockito.clearInvocations;
-@@ -195,6 +197,46 @@ public class FingerprintSettingsFragmentTest {
+@@ -77,6 +79,7 @@ import androidx.fragment.app.FragmentTransaction;
+ import androidx.preference.Preference;
+ import androidx.test.core.app.ApplicationProvider;
+ 
++import com.android.settings.biometrics.ShadowExpiredGatekeeperHandle;
+ import com.android.settings.biometrics.fingerprint.feature.FingerprintExtPreferencesProvider;
+ import com.android.settings.biometrics.fingerprint.feature.PrimarySwitchIntentPreference;
+ import com.android.settings.msds.MSDLPlayerWrapper;
+@@ -195,6 +198,46 @@ public class FingerprintSettingsFragmentTest {
          ShadowUtils.reset();
      }
  
@@ -7387,7 +7439,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013
      @Test
      public void testChooseLockKeyForFingerprint() {
          setUpFragment(true);
-@@ -209,16 +251,15 @@ public class FingerprintSettingsFragmentTest {
+@@ -209,16 +252,15 @@ public class FingerprintSettingsFragmentTest {
      }
  
      @Test
@@ -7407,7 +7459,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013
                  new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 1L));
  
          verify(mFragment).startActivityForResult(intentArgumentCaptor.capture(),
-@@ -227,6 +268,36 @@ public class FingerprintSettingsFragmentTest {
+@@ -227,6 +269,59 @@ public class FingerprintSettingsFragmentTest {
          final Intent intent = intentArgumentCaptor.getValue();
          assertThat(intent.getComponent().getClassName()).isEqualTo(
                  ConfirmDeviceCredentialActivity.InternalActivity.class.getName());
@@ -7417,6 +7469,29 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013
 +        verify(mFingerprintManager, never()).generateChallenge(anyInt(), any());
 +        mFragment.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_OK, null);
 +        verify(mFingerprintManager).generateChallenge(eq(PRIMARY_USER_ID), any());
++    }
++
++    @Test
++    @Config(shadows = ShadowExpiredGatekeeperHandle.class)
++    public void expiredCredential_releasesFingerprintChallengeAndClosesSettings() {
++        when(mFingerprintManager.hasEnrolledFingerprints(anyInt())).thenReturn(true);
++        setUpFragment(true);
++        doReturn(mBiometricManager).when(mActivity).getSystemService(BiometricManager.class);
++        when(mBiometricManager.canAuthenticate(PRIMARY_USER_ID,
++                BiometricManager.Authenticators.IDENTITY_CHECK))
++                .thenReturn(BiometricManager.BIOMETRIC_ERROR_IDENTITY_CHECK_NOT_ACTIVE);
++        doNothing().when(mFragment).finish();
++        mFragment.onActivityResult(CHOOSE_LOCK_GENERIC_REQUEST, RESULT_FINISHED,
++                new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 42L));
++
++        ArgumentCaptor<FingerprintManager.GenerateChallengeCallback> callback =
++                ArgumentCaptor.forClass(FingerprintManager.GenerateChallengeCallback.class);
++        verify(mFingerprintManager).generateChallenge(eq(PRIMARY_USER_ID), callback.capture());
++        callback.getValue().onChallengeGenerated(7, PRIMARY_USER_ID, 1234L);
++
++        verify(mFingerprintManager).revokeChallenge(PRIMARY_USER_ID, 1234L);
++        assertThat(ShadowExpiredGatekeeperHandle.removedHandle).isEqualTo(42L);
++        verify(mFragment).finish();
 +    }
 +
 +    @Test
@@ -7444,7 +7519,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013
      }
  
      // Test the case when FingerprintAuthenticateSidecar receives an error callback from the
-@@ -326,6 +397,25 @@ public class FingerprintSettingsFragmentTest {
+@@ -326,6 +421,25 @@ public class FingerprintSettingsFragmentTest {
          mFragment.onResume();
      }
  
@@ -7470,7 +7545,7 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..f2af6e57c149ae4cc550ee114d722013
      @Ignore("b/315519360")
      @Test
      public void testFragmentVisibleWhenNoHardwareDetected() {
-@@ -478,6 +568,19 @@ public class FingerprintSettingsFragmentTest {
+@@ -478,6 +592,19 @@ public class FingerprintSettingsFragmentTest {
          assertThat(screenOffUnlockPerf.isVisible()).isFalse();
      }
  
