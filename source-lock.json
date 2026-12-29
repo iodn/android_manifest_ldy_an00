@@ -37,10 +37,10 @@
       "tree": "bf119b96f823ad4bd1e8788ce3991eb1ef830843",
       "repository": "android_device_honor_ldy_an00",
       "excluded_input_count": 3,
-      "public_snapshot_revision": "4ffb458464bfdbfafa9b1b0e914da99adb4fc703",
-      "public_snapshot_tree": "126c5e27ff3b19894ffba48b022341d9beb7a749",
-      "target_snapshot_revision": "4ffb458464bfdbfafa9b1b0e914da99adb4fc703",
-      "target_snapshot_tree": "126c5e27ff3b19894ffba48b022341d9beb7a749"
+      "public_snapshot_revision": "541a216a2274e811d78916b559fedb64dc4b375e",
+      "public_snapshot_tree": "b7963ddf9ef369969726e215df2ec56b3351c001",
+      "target_snapshot_revision": "541a216a2274e811d78916b559fedb64dc4b375e",
+      "target_snapshot_tree": "b7963ddf9ef369969726e215df2ec56b3351c001"
     },
     {
       "path": "frameworks/av",
