@@ -521,10 +521,14 @@ index 0000000000000000000000000000000000000000..0a74c60b157322d952eeeee74ed09601
 +    }
 +}
 diff --git a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
-index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65ecb1ba26b 100644
+index 21438312ae3d9519ab1de4f89e313c37c75f55a3..18ff32c5550a5e9b21e403278518f44003723e94 100644
 --- a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
 +++ b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
-@@ -31,6 +31,8 @@ import android.hardware.biometrics.SensorProperties;
+@@ -28,9 +28,12 @@ import android.content.res.Configuration;
+ import android.hardware.SensorPrivacyManager;
+ import android.hardware.biometrics.BiometricAuthenticator;
+ import android.hardware.biometrics.SensorProperties;
++import android.hardware.face.Face;
  import android.hardware.face.FaceManager;
  import android.hardware.face.FaceSensorPropertiesInternal;
  import android.hardware.face.IFaceAuthenticatorsRegisteredCallback;
@@ -533,7 +537,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
  import android.os.Bundle;
  import android.os.Handler;
  import android.os.Looper;
-@@ -103,8 +105,29 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -103,8 +106,29 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
          }
      }
  
@@ -563,7 +567,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
          if (!BiometricUtils.tryStartingNextBiometricEnroll(this, ENROLL_NEXT_BIOMETRIC_REQUEST,
                  "skipped")) {
              super.onEnrollmentSkipped(data);
-@@ -113,6 +136,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -113,6 +137,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
  
      @Override
      protected void onFinishedEnrolling(@Nullable Intent data) {
@@ -571,7 +575,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
          if (!BiometricUtils.tryStartingNextBiometricEnroll(this, ENROLL_NEXT_BIOMETRIC_REQUEST,
                  "finished")) {
              super.onFinishedEnrolling(data);
-@@ -128,8 +152,16 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -128,13 +153,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
      @Override
      protected void onCreate(Bundle savedInstanceState) {
          mFaceManager = getFaceManager();
@@ -588,7 +592,13 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
  
          if (savedInstanceState == null
                  && !WizardManagerHelper.isAnySetupWizard(getIntent())
-@@ -195,10 +227,15 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+                 && !getIntent().getBooleanExtra(EXTRA_FROM_SETTINGS_SUMMARY, false)
+-                && maxFacesEnrolled()) {
++                && checkMaxEnrolled() == R.string.face_intro_error_max) {
+             // from tips && maxEnrolled
+             Log.d(TAG, "launch face settings");
+             launchFaceSettingsActivity();
+@@ -195,10 +228,15 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
                                  return;
                              }
  
@@ -607,7 +617,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
                          }
                      });
          }
-@@ -220,6 +257,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -220,6 +258,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
                  // We either block on generateChallenge, or need to gray out the "next" button until
                  // the challenge is ready. Let's just do this for now.
                  mFaceManager.generateChallenge(mUserId, (sensorId, userId, challenge) -> {
@@ -615,7 +625,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
                      if (mTimeoutRunnable != null) {
                          mHandler.removeCallbacks(mTimeoutRunnable);
                      }
-@@ -269,8 +307,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -269,8 +308,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
          startActivity(intent);
      }
  
@@ -637,7 +647,53 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65e
          super.onDestroy();
          if (mTimeoutRunnable != null) {
              mHandler.removeCallbacks(mTimeoutRunnable);
-@@ -523,7 +574,11 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -322,7 +374,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+     }
+ 
+     private void listenFoldEventForPostureGuidance() {
+-        if (maxFacesEnrolled()) {
++        if (checkMaxEnrolled() == R.string.face_intro_error_max) {
+             Log.d(TAG, "Device has enrolled face, do not show posture guidance");
+             return;
+         }
+@@ -491,29 +543,17 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+         return findViewById(R.id.error_text);
+     }
+ 
+-    private boolean maxFacesEnrolled() {
+-        if (mFaceManager != null) {
+-            // This will need to be updated for devices with multiple face sensors.
+-            final int numEnrolledFaces = mFaceManager.getEnrolledFaces(mUserId).size();
+-            final int maxFacesEnrollable = getApplicationContext().getResources()
+-                    .getInteger(R.integer.suw_max_faces_enrollable);
+-            return numEnrolledFaces >= maxFacesEnrollable;
+-        } else {
+-            return false;
+-        }
+-    }
+-
+-    //TODO: Refactor this to something that conveys it is used for getting a string ID.
+     @Override
+     protected int checkMaxEnrolled() {
+-        if (mFaceManager != null) {
+-            if (maxFacesEnrolled()) {
+-                return R.string.face_intro_error_max;
+-            }
+-        } else {
++        final List<Face> faces =
++                mFaceManager == null ? null : mFaceManager.getEnrolledFaces(mUserId);
++        if (faces == null) {
+             return R.string.face_intro_error_unknown;
+         }
+-        return 0;
++        // This will need to be updated for devices with multiple face sensors.
++        final int maxFacesEnrollable = getApplicationContext().getResources()
++                .getInteger(R.integer.suw_max_faces_enrollable);
++        return faces.size() >= maxFacesEnrollable ? R.string.face_intro_error_max : 0;
+     }
+ 
+     @Override
+@@ -523,7 +563,11 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
              callback.onChallengeGenerated(0, 0, 0L);
              return;
          }
@@ -5853,7 +5909,7 @@ index 0000000000000000000000000000000000000000..563c55a3eb05f6bc578cf764efabe73f
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
-index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..2def60114d7b8f6d176392b2941a716efc7dcfe2 100644
+index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..5ed150b1766634866e6b6d9f42104fea1bed7b3b 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 @@ -113,6 +113,8 @@ import org.robolectric.shadows.ShadowBiometricManager;
@@ -5865,7 +5921,7 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..2def60114d7b8f6d176392b2941a716e
  
  @RunWith(RobolectricTestRunner.class)
  @Config(shadows = {
-@@ -361,6 +363,17 @@ public class FaceEnrollIntroductionTest {
+@@ -361,6 +363,28 @@ public class FaceEnrollIntroductionTest {
          assertThat(result).isEqualTo(R.string.face_intro_error_max);
      }
  
@@ -5880,10 +5936,21 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..2def60114d7b8f6d176392b2941a716e
 +        assertThat(mActivity.isFinishing()).isTrue();
 +    }
 +
++    @Test
++    public void unavailableTemplates_reportsUnknownEnrollmentState() {
++        when(mFaceManager.getEnrolledFaces(anyInt())).thenReturn(null);
++        setupActivityWithGenerateChallenge(new Intent().putExtra(
++                ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[0]));
++
++        mController.create();
++
++        assertThat(mActivity.checkMaxEnrolled()).isEqualTo(R.string.face_intro_error_unknown);
++    }
++
      @Test
      public void testOnCreate() {
          setupActivityWithGenerateChallenge(new Intent());
-@@ -453,8 +466,16 @@ public class FaceEnrollIntroductionTest {
+@@ -453,8 +477,16 @@ public class FaceEnrollIntroductionTest {
                  true /* supportsFaceDetection */,
                  true /* supportsSelfIllumination */,
                  false /* resetLockoutRequiresChallenge */));
@@ -5901,7 +5968,7 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..2def60114d7b8f6d176392b2941a716e
          assertThat(getGlifLayout(mActivity).getDescriptionText().toString()).isEqualTo(
                  mContext.getString(R.string.security_settings_face_enroll_introduction_message));
          assertThat(mActivity.findViewById(R.id.info_row_less_secure).getVisibility()).isEqualTo(
-@@ -536,20 +557,32 @@ public class FaceEnrollIntroductionTest {
+@@ -536,20 +568,32 @@ public class FaceEnrollIntroductionTest {
          setFaceManagerToHave(1 /* numEnrollments */);
          final Intent intent = new Intent();
          intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[0]);
