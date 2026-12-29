@@ -521,7 +521,7 @@ index 0000000000000000000000000000000000000000..0a74c60b157322d952eeeee74ed09601
 +    }
 +}
 diff --git a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
-index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b119f5e382a 100644
+index 21438312ae3d9519ab1de4f89e313c37c75f55a3..e0896ad15dfeff7f7d03f623bb26c65ecb1ba26b 100644
 --- a/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
 +++ b/src/com/android/settings/biometrics/face/FaceEnrollIntroduction.java
 @@ -31,6 +31,8 @@ import android.hardware.biometrics.SensorProperties;
@@ -571,16 +571,24 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b11
          if (!BiometricUtils.tryStartingNextBiometricEnroll(this, ENROLL_NEXT_BIOMETRIC_REQUEST,
                  "finished")) {
              super.onFinishedEnrolling(data);
-@@ -130,6 +154,8 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -128,8 +152,16 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
          mFaceManager = getFaceManager();
++        if (mFaceManager == null) {
++            finish();
++        }
  
          super.onCreate(savedInstanceState);
++        if (isFinishing()) {
++            return;
++        }
 +        if (ownsHonorChallenges()) mChallengeOwnership.restore(savedInstanceState, mUserId);
 +
  
          if (savedInstanceState == null
                  && !WizardManagerHelper.isAnySetupWizard(getIntent())
-@@ -195,10 +221,15 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -195,10 +227,15 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
                                  return;
                              }
  
@@ -599,7 +607,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b11
                          }
                      });
          }
-@@ -220,6 +251,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -220,6 +257,7 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
                  // We either block on generateChallenge, or need to gray out the "next" button until
                  // the challenge is ready. Let's just do this for now.
                  mFaceManager.generateChallenge(mUserId, (sensorId, userId, challenge) -> {
@@ -607,7 +615,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b11
                      if (mTimeoutRunnable != null) {
                          mHandler.removeCallbacks(mTimeoutRunnable);
                      }
-@@ -269,8 +301,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -269,8 +307,21 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
          startActivity(intent);
      }
  
@@ -629,7 +637,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b11
          super.onDestroy();
          if (mTimeoutRunnable != null) {
              mHandler.removeCallbacks(mTimeoutRunnable);
-@@ -523,7 +568,11 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
+@@ -523,7 +574,11 @@ public class FaceEnrollIntroduction extends BiometricEnrollIntroduction {
              callback.onChallengeGenerated(0, 0, 0L);
              return;
          }
@@ -5602,7 +5610,7 @@ index 0000000000000000000000000000000000000000..563c55a3eb05f6bc578cf764efabe73f
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
-index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e91daf8280dfd8ad521d017d83310ec252eac0cc 100644
+index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..2def60114d7b8f6d176392b2941a716efc7dcfe2 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 @@ -113,6 +113,8 @@ import org.robolectric.shadows.ShadowBiometricManager;
@@ -5614,7 +5622,25 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e91daf8280dfd8ad521d017d83310ec2
  
  @RunWith(RobolectricTestRunner.class)
  @Config(shadows = {
-@@ -453,8 +455,16 @@ public class FaceEnrollIntroductionTest {
+@@ -361,6 +363,17 @@ public class FaceEnrollIntroductionTest {
+         assertThat(result).isEqualTo(R.string.face_intro_error_max);
+     }
+ 
++    @Test
++    public void missingFaceManager_withCredential_finishesWithoutRequestingChallenge() {
++        ShadowUtils.setFaceManager(null);
++        setupActivityWithGenerateChallenge(
++                new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 1L));
++
++        mController.create();
++
++        assertThat(mActivity.isFinishing()).isTrue();
++    }
++
+     @Test
+     public void testOnCreate() {
+         setupActivityWithGenerateChallenge(new Intent());
+@@ -453,8 +466,16 @@ public class FaceEnrollIntroductionTest {
                  true /* supportsFaceDetection */,
                  true /* supportsSelfIllumination */,
                  false /* resetLockoutRequiresChallenge */));
@@ -5632,7 +5658,7 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e91daf8280dfd8ad521d017d83310ec2
          assertThat(getGlifLayout(mActivity).getDescriptionText().toString()).isEqualTo(
                  mContext.getString(R.string.security_settings_face_enroll_introduction_message));
          assertThat(mActivity.findViewById(R.id.info_row_less_secure).getVisibility()).isEqualTo(
-@@ -536,20 +546,32 @@ public class FaceEnrollIntroductionTest {
+@@ -536,20 +557,32 @@ public class FaceEnrollIntroductionTest {
          setFaceManagerToHave(1 /* numEnrollments */);
          final Intent intent = new Intent();
          intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[0]);
