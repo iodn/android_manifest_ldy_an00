@@ -731,10 +731,25 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..18ff32c5550a5e9b21e403278518f440
  
      @Override
 diff --git a/src/com/android/settings/biometrics/face/FaceSettings.java b/src/com/android/settings/biometrics/face/FaceSettings.java
-index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa181779e72e 100644
+index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..e5aeba7ff4535927631a1bbf71aee82636a0a9ad 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettings.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettings.java
-@@ -129,7 +129,9 @@ public class FaceSettings extends DashboardFragment {
+@@ -79,6 +79,7 @@ public class FaceSettings extends DashboardFragment {
+     private static final String TAG = "FaceSettings";
+     private static final String KEY_TOKEN = "hw_auth_token";
+     private static final String KEY_CONFIRMING_PASSWORD = "confirming_password";
++    private static final String KEY_PENDING_GATEKEEPER_HANDLE = "pending_gatekeeper_handle";
+     private static final String KEY_RE_ENROLL_FACE = "re_enroll_face_unlock";
+     private static final String KEY_BIOMETRICS_SUCCESSFULLY_AUTHENTICATED =
+             "biometrics_successfully_authenticated";
+@@ -123,13 +124,15 @@ public class FaceSettings extends DashboardFragment {
+     private FaceFeatureProvider mFaceFeatureProvider;
+ 
+     private boolean mConfirmingPassword;
+-    private boolean mBiometricsAuthenticationRequested;
++    private long mPendingGatekeeperHandle;
+ 
+     private final FaceSettingsRemoveButtonPreferenceController.Listener mRemovalListener = () -> {
  
          // Disable the toggles until the user re-enrolls
          for (Preference preference : mTogglePreferences) {
@@ -745,16 +760,18 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa18
          }
  
          // Hide the "remove" button and show the "set up face authentication" button.
-@@ -174,6 +176,8 @@ public class FaceSettings extends DashboardFragment {
+@@ -174,7 +177,10 @@ public class FaceSettings extends DashboardFragment {
      public void onSaveInstanceState(Bundle outState) {
          super.onSaveInstanceState(outState);
          outState.putByteArray(KEY_TOKEN, mToken);
 +        outState.putInt(BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, mSensorId);
 +        outState.putLong(EXTRA_KEY_CHALLENGE, mChallenge);
          outState.putBoolean(KEY_CONFIRMING_PASSWORD, mConfirmingPassword);
++        outState.putLong(KEY_PENDING_GATEKEEPER_HANDLE, mPendingGatekeeperHandle);
      }
  
-@@ -302,6 +306,9 @@ public class FaceSettings extends DashboardFragment {
+     @Override
+@@ -302,7 +308,11 @@ public class FaceSettings extends DashboardFragment {
  
          if (savedInstanceState != null) {
              mToken = savedInstanceState.getByteArray(KEY_TOKEN);
@@ -762,9 +779,11 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa18
 +                    BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, mSensorId);
 +            mChallenge = savedInstanceState.getLong(EXTRA_KEY_CHALLENGE, mChallenge);
              mConfirmingPassword = savedInstanceState.getBoolean(KEY_CONFIRMING_PASSWORD);
++            mPendingGatekeeperHandle = savedInstanceState.getLong(KEY_PENDING_GATEKEEPER_HANDLE);
          }
  
-@@ -386,22 +393,26 @@ public class FaceSettings extends DashboardFragment {
+         if (Flags.biometricsOnboardingEducation()) {
+@@ -386,22 +396,27 @@ public class FaceSettings extends DashboardFragment {
          super.onActivityResult(requestCode, resultCode, data);
  
          if (requestCode == CONFIRM_REQUEST || requestCode == CHOOSE_LOCK_GENERIC_REQUEST) {
@@ -773,8 +792,9 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa18
 +                finish();
 +                return;
 +            }
-+            if (!GatekeeperPasswordProvider.containsGatekeeperPasswordHandle(data)
-+                    || GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data) == 0L) {
++            final long handle = data == null ? 0L
++                    : GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data);
++            if (handle == 0L) {
                  Log.e(TAG, "No credential");
                  finish();
 +                return;
@@ -793,18 +813,57 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa18
 -                }
 +            final Utils.BiometricStatus biometricAuthStatus =
 +                    Utils.requestBiometricAuthenticationForMandatoryBiometrics(getActivity(),
-+                            mBiometricsAuthenticationRequested,
-+                            mUserId);
++                            false /* biometricsAuthenticationRequested */, mUserId);
 +            if (biometricAuthStatus != Utils.BiometricStatus.NOT_ACTIVE) {
++                mPendingGatekeeperHandle = handle;
 +                Utils.launchBiometricPromptForMandatoryBiometrics(this,
 +                        BIOMETRIC_AUTH_REQUEST,
 +                        mUserId, true /* hideBackground */);
 +            } else {
-+                enrollFaceIfNeeded(data);
++                enrollFaceIfNeeded(handle);
              }
          } else if (requestCode == ENROLL_REQUEST) {
              if (resultCode == RESULT_TIMEOUT) {
-@@ -469,24 +480,14 @@ public class FaceSettings extends DashboardFragment {
+@@ -409,8 +424,16 @@ public class FaceSettings extends DashboardFragment {
+                 finish();
+             }
+         } else if (requestCode == BIOMETRIC_AUTH_REQUEST) {
+-            mBiometricsAuthenticationRequested = false;
+-            if (resultCode != RESULT_OK) {
++            final long handle = mPendingGatekeeperHandle;
++            mPendingGatekeeperHandle = 0L;
++            if (handle == 0L) {
++                finish();
++                return;
++            }
++            if (resultCode == RESULT_OK) {
++                enrollFaceIfNeeded(handle);
++            } else {
++                BiometricUtils.removeGatekeeperPasswordHandle(requireContext(), handle);
+                 if (resultCode == ConfirmDeviceCredentialActivity.BIOMETRIC_LOCKOUT_ERROR_RESULT) {
+                     IdentityCheckBiometricErrorDialog
+                             .showBiometricErrorDialogAndFinishActivityOnDismiss(getActivity(),
+@@ -453,40 +476,28 @@ public class FaceSettings extends DashboardFragment {
+         }
+     }
+ 
+-    private void enrollFaceIfNeeded(Intent data) {
++    private void enrollFaceIfNeeded(long handle) {
+         final boolean hasEnrolled = mFaceManager.hasEnrolledTemplates(mUserId);
+         if (hasEnrolled) {
+             updateFaceAddAndRemovePreference(true);
+             mFaceManager.generateChallenge(mUserId, (sensorId, userId, challenge) -> {
+-                mToken = BiometricUtils.requestGatekeeperHat(getPrefContext(), data,
+-                        mUserId,
+-                        challenge);
++                mToken = BiometricUtils.requestGatekeeperHat(getPrefContext(), handle,
++                        mUserId, challenge);
+                 mSensorId = sensorId;
+                 mChallenge = challenge;
+-                BiometricUtils.removeGatekeeperPasswordHandle(getPrefContext(), data);
++                BiometricUtils.removeGatekeeperPasswordHandle(getPrefContext(), handle);
+                 mAttentionController.setToken(mToken);
+                 mEnrollController.setToken(mToken);
                  mConfirmingPassword = false;
              });
          } else {
@@ -826,8 +885,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa18
 -                intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, mToken);
 -                intent.putExtra(BiometricEnrollBase.EXTRA_KEY_CHALLENGE, mChallenge);
 -            }
-+            intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE,
-+                    GatekeeperPasswordProvider.getGatekeeperPasswordHandle(data));
++            intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, handle);
              startActivityForResult(intent, AUTO_ADD_FACE_REQUEST);
          }
      }
@@ -6580,10 +6638,10 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..ea430da7c9f45a101cd2e607dc543da9
  }
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9e248ee4fb8f64d0bc5f66201f3e6b348be67c
+index 0000000000000000000000000000000000000000..4cce8a1d8dab21b2df567efbc65ba5e896778def
 --- /dev/null
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,178 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -6593,28 +6651,48 @@ index 0000000000000000000000000000000000000000..1b9e248ee4fb8f64d0bc5f66201f3e6b
 +import static android.app.Activity.RESULT_CANCELED;
 +import static android.app.Activity.RESULT_OK;
 +
++import static com.android.settings.biometrics.BiometricEnrollBase.BIOMETRIC_AUTH_REQUEST;
 +import static com.android.settings.biometrics.BiometricEnrollBase.CHOOSE_LOCK_GENERIC_REQUEST;
 +import static com.android.settings.biometrics.BiometricEnrollBase.CONFIRM_REQUEST;
 +
++import static com.google.common.truth.Truth.assertThat;
++
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyInt;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.doNothing;
++import static org.mockito.Mockito.doReturn;
 +import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
 +import static org.mockito.Mockito.spy;
 +import static org.mockito.Mockito.verify;
 +
 +import android.content.Intent;
++import android.hardware.biometrics.BiometricManager;
++import android.hardware.face.FaceManager;
 +
++import androidx.fragment.app.FragmentActivity;
 +import androidx.preference.Preference;
 +import androidx.preference.PreferenceCategory;
 +
++import com.android.internal.widget.LockPatternUtils;
 +import com.android.settings.password.ChooseLockSettingsHelper;
++import com.android.settings.testutils.shadow.ShadowFragment;
 +
 +import org.junit.Test;
 +import org.junit.runner.RunWith;
++import org.mockito.ArgumentCaptor;
++import org.robolectric.Robolectric;
 +import org.robolectric.RobolectricTestRunner;
++import org.robolectric.annotation.Config;
++import org.robolectric.annotation.Implementation;
++import org.robolectric.annotation.Implements;
 +import org.robolectric.util.ReflectionHelpers;
 +
 +import java.util.Arrays;
 +
 +@RunWith(RobolectricTestRunner.class)
++@Config(shadows = ShadowFragment.class)
 +public class FaceSettingsResultTest {
 +    @Test
 +    public void faceRemoved_optionalToggleMissing_disablesRemainingControls() {
@@ -6636,6 +6714,72 @@ index 0000000000000000000000000000000000000000..1b9e248ee4fb8f64d0bc5f66201f3e6b
 +        verify(keyguard).setEnabled(false);
 +        verify(enroll).setVisible(true);
 +        verify(remove).setVisible(false);
++    }
++
++    @Test
++    public void identityCheckSucceeded_resumesEnrollmentWithConfirmedHandleOnce() {
++        FaceSettings settings = spy(new FaceSettings());
++        FragmentActivity host = spy(Robolectric.buildActivity(FragmentActivity.class).setup().get());
++        BiometricManager biometrics = mock(BiometricManager.class);
++        doReturn(biometrics).when(host).getSystemService(BiometricManager.class);
++        doReturn(BiometricManager.BIOMETRIC_SUCCESS).when(biometrics).canAuthenticate(
++                anyInt(), eq(BiometricManager.Authenticators.IDENTITY_CHECK));
++        doReturn(host).when(settings).getActivity();
++        doReturn(host).when(settings).getContext();
++        doNothing().when(settings).startActivityForResult(any(), anyInt());
++        FaceManager faces = mock(FaceManager.class);
++        ReflectionHelpers.setField(settings, "mFaceManager", faces);
++        Intent data = new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 42L);
++
++        settings.onActivityResult(CONFIRM_REQUEST, RESULT_OK, data);
++
++        verify(settings).startActivityForResult(any(), eq(BIOMETRIC_AUTH_REQUEST));
++        verify(faces, never()).hasEnrolledTemplates(anyInt());
++        settings.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_OK, null);
++
++        ArgumentCaptor<Intent> enrollment = ArgumentCaptor.forClass(Intent.class);
++        int addFace = ReflectionHelpers.getStaticField(FaceSettings.class, "AUTO_ADD_FACE_REQUEST");
++        verify(settings).startActivityForResult(enrollment.capture(), eq(addFace));
++        assertThat(enrollment.getValue().getLongExtra(
++                ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 0L)).isEqualTo(42L);
++        assertThat((long) ReflectionHelpers.getField(settings, "mPendingGatekeeperHandle"))
++                .isEqualTo(0L);
++    }
++
++    @Implements(LockPatternUtils.class)
++    public static class TestLockPatternUtils {
++        static long removedHandle;
++
++        @Implementation
++        protected void removeGatekeeperPasswordHandle(long handle) {
++            removedHandle = handle;
++        }
++    }
++
++    @Test
++    @Config(shadows = TestLockPatternUtils.class)
++    public void identityCheckCanceled_discardsPendingCredentialAndClosesSettings() {
++        TestLockPatternUtils.removedHandle = 0L;
++        FaceSettings settings = spy(new FaceSettings());
++        FragmentActivity host = Robolectric.buildActivity(FragmentActivity.class).setup().get();
++        doReturn(host).when(settings).getContext();
++        ReflectionHelpers.setField(settings, "mPendingGatekeeperHandle", 42L);
++
++        settings.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_CANCELED, null);
++
++        assertThat(TestLockPatternUtils.removedHandle).isEqualTo(42L);
++        assertThat((long) ReflectionHelpers.getField(settings, "mPendingGatekeeperHandle"))
++                .isEqualTo(0L);
++        verify(settings).finish();
++    }
++
++    @Test
++    public void identityCheckWithoutPendingCredential_closesSettings() {
++        FaceSettings settings = spy(new FaceSettings());
++
++        settings.onActivityResult(BIOMETRIC_AUTH_REQUEST, RESULT_OK, null);
++
++        verify(settings).finish();
 +    }
 +
 +    @Test
