@@ -633,6 +633,185 @@ index 1c3653e152c98443bf95addbfb8187404d28c6cc..4d267def6a63c04826cd6f3be6df2fa3
 +                .isAttentionSupported(mContext) ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
      }
  }
+diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
+index be90827b789776057c231dad2c20dc8bb7579dcf..fa120ec255c9b5fa5a4768d930b5cd540bc96c89 100644
+--- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
++++ b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
+@@ -215,7 +215,7 @@ public class FingerprintSettings extends SubSettings {
+             final List<AbstractPreferenceController> controllers = new ArrayList<>();
+             FingerprintManager manager = Utils.getFingerprintManagerOrNull(context);
+             if (manager == null || !manager.isHardwareDetected()) {
+-                return null;
++                return Collections.emptyList();
+             }
+             List<FingerprintSensorPropertiesInternal> sensorProperties =
+                     manager.getSensorPropertiesInternal();
+@@ -226,7 +226,7 @@ public class FingerprintSettings extends SubSettings {
+                     break;
+                 }
+             }
+-            if (!isUdfps && context.getResources().getBoolean(
++            if (!sensorProperties.isEmpty() && !isUdfps && context.getResources().getBoolean(
+                     org.lineageos.platform.internal.R.bool.config_fingerprintWakeAndUnlock)) {
+                 controllers.add(
+                         new FingerprintUnlockCategoryController(
+@@ -238,7 +238,8 @@ public class FingerprintSettings extends SubSettings {
+                                 context,
+                                 KEY_REQUIRE_SCREEN_ON_TO_AUTH
+                         ));
+-            } else if (screenOffUnlockUdfps()) {
++            } else if (isUdfps && screenOffUnlockUdfps() && context.getResources().getBoolean(
++                    com.android.internal.R.bool.config_screen_off_udfps_enabled)) {
+                 controllers.add(
+                         new FingerprintUnlockCategoryController(
+                                 context,
+@@ -737,7 +738,7 @@ public class FingerprintSettings extends SubSettings {
+                         R.string.security_fingerprint_disclaimer_lockscreen_disabled_2
+                 );
+                 if (helpIntent != null) {
+-                    if (!isUdfps() && isScreenOffUnlcokSupported()) {
++                    if (mRequireScreenOnToAuthPreferenceController != null) {
+                         column2.mLearnMoreOverrideText = getText(
+                                 R.string.security_settings_fingerprint_settings_footer_learn_more);
+                     }
+@@ -788,17 +789,6 @@ public class FingerprintSettings extends SubSettings {
+             return false;
+         }
+ 
+-        private boolean isScreenOffUnlcokSupported() {
+-            if (isUdfps()) {
+-                return getContext().getResources().getBoolean(
+-                        com.android.internal.R.bool.config_screen_off_udfps_enabled);
+-            } else if (!isUdfps()) {
+-                return getContext().getResources().getBoolean(
+-                        org.lineageos.platform.internal.R.bool.config_fingerprintWakeAndUnlock);
+-            }
+-            return false;
+-        }
+-
+         protected void removeFingerprintPreference(int fingerprintId) {
+             String name = genKey(fingerprintId);
+             Log.e(TAG, "removeFingerprintPreference : " + fingerprintId);
+@@ -841,9 +831,7 @@ public class FingerprintSettings extends SubSettings {
+             // This needs to be after setting ids, otherwise
+             // |mRequireScreenOnToAuthPreferenceController.isChecked| is always checking the primary
+             // user instead of the user with |mUserId|.
+-            if ((!isUdfps() && isScreenOffUnlcokSupported())
+-                    || (screenOffUnlockUdfps() && isScreenOffUnlcokSupported())
+-                    || getExtPreferenceProvider(requireContext()).getSize() > 0) {
++            if (mFingerprintUnlockCategoryPreferenceController != null) {
+                 addFingerprintUnlockCategory();
+             }
+             final int descriptionRes = FeatureFactory.getFeatureFactory()
+@@ -946,20 +934,15 @@ public class FingerprintSettings extends SubSettings {
+ 
+         private void addFingerprintUnlockCategory() {
+             mFingerprintUnlockCategory = findPreference(KEY_FINGERPRINT_UNLOCK_CATEGORY);
+-            if (mFingerprintUnlockCategoryPreferenceController != null) {
+-                mFingerprintUnlockCategoryPreferenceController.setCategoryHasChildrenSupplier(
+-                        this::fingerprintUnlockCategoryHasVisibleChild);
+-            }
+-
+-            if (!isUdfps() && isScreenOffUnlcokSupported()) {
++            mFingerprintUnlockCategoryPreferenceController.setCategoryHasChildrenSupplier(
++                    this::fingerprintUnlockCategoryHasVisibleChild);
++            if (mRequireScreenOnToAuthPreferenceController != null) {
+                 setupFingerprintUnlockCategoryPreferencesForScreenOnToAuth();
+-            } else if (screenOffUnlockUdfps() && isScreenOffUnlcokSupported()) {
++            } else if (mScreenOffUnlockUdfpsPreferenceController != null) {
+                 setupFingerprintUnlockCategoryPreferencesForScreenOffUnlock();
+             }
+             setupExtFingerprintPreferences();
+-            if (mFingerprintUnlockCategoryPreferenceController != null) {
+-                updateFingerprintUnlockCategoryVisibility();
+-            }
++            updateFingerprintUnlockCategoryVisibility();
+         }
+ 
+         private void updateFingerprintUnlockCategoryVisibility() {
+@@ -1068,8 +1051,7 @@ public class FingerprintSettings extends SubSettings {
+         private void updatePreferencesAfterFingerprintRemoved() {
+             updateAddPreference();
+             updateUseFingerprintToEnableStatus();
+-            if ((!isUdfps() && isScreenOffUnlcokSupported()) ||
+-                    (screenOffUnlockUdfps() && isScreenOffUnlcokSupported())) {
++            if (mFingerprintUnlockCategoryPreferenceController != null) {
+                 updateFingerprintUnlockCategoryVisibility();
+             }
+             updatePreferences();
+@@ -1335,56 +1317,24 @@ public class FingerprintSettings extends SubSettings {
+ 
+         @Override
+         protected List<AbstractPreferenceController> createPreferenceControllers(Context context) {
+-            if (!isFingerprintHardwareDetected(context)) {
+-                Log.e(TAG, "Fingerprint hardware is not detected");
+-                mControllers = Collections.emptyList();
+-                return null;
+-            }
+-
+-            mControllers = buildPreferenceControllers(context);
+-            return mControllers;
+-        }
+-
+-        private List<AbstractPreferenceController> buildPreferenceControllers(Context context) {
+-            final List<AbstractPreferenceController> controllers =
+-                    createThePreferenceControllers(context);
+-            if (!isUdfps() && isScreenOffUnlcokSupported()) {
+-                for (AbstractPreferenceController controller : controllers) {
+-                    if (controller.getPreferenceKey() == KEY_FINGERPRINT_UNLOCK_CATEGORY) {
+-                        mFingerprintUnlockCategoryPreferenceController =
+-                                (FingerprintUnlockCategoryController) controller;
+-                    } else if (controller.getPreferenceKey() == KEY_REQUIRE_SCREEN_ON_TO_AUTH) {
+-                        mRequireScreenOnToAuthPreferenceController =
+-                                (FingerprintSettingsRequireScreenOnToAuthPreferenceController)
+-                                        controller;
+-                    }
+-
+-                }
+-            } else if (screenOffUnlockUdfps() && isScreenOffUnlcokSupported()) {
+-                for (AbstractPreferenceController controller : controllers) {
+-                    if (controller.getPreferenceKey() == KEY_FINGERPRINT_UNLOCK_CATEGORY) {
+-                        mFingerprintUnlockCategoryPreferenceController =
+-                                (FingerprintUnlockCategoryController) controller;
+-                    } else if (controller.getPreferenceKey() == KEY_SCREEN_OFF_FINGERPRINT_UNLOCK) {
+-                        mScreenOffUnlockUdfpsPreferenceController =
+-                                (FingerprintSettingsScreenOffUnlockUdfpsPreferenceController)
+-                                        controller;
+-                    }
+-
+-                }
+-            }
+-
+-            if (mFingerprintUnlockCategoryPreferenceController == null
+-                    && getExtPreferenceProvider(requireContext()).getSize() > 0
+-                    && controllers != null) {
+-                for (AbstractPreferenceController controller : controllers) {
+-                    if (KEY_FINGERPRINT_UNLOCK_CATEGORY.equals(controller.getPreferenceKey())) {
+-                        mFingerprintUnlockCategoryPreferenceController =
+-                                (FingerprintUnlockCategoryController) controller;
+-                    }
++            // Bind only the controls built for this sensor snapshot. Hardware discovery may
++            // change between attaching the fragment and resuming it.
++            mFingerprintUnlockCategoryPreferenceController = null;
++            mRequireScreenOnToAuthPreferenceController = null;
++            mScreenOffUnlockUdfpsPreferenceController = null;
++            mControllers = createThePreferenceControllers(context);
++            for (AbstractPreferenceController controller : mControllers) {
++                if (controller instanceof FingerprintUnlockCategoryController category) {
++                    mFingerprintUnlockCategoryPreferenceController = category;
++                } else if (controller instanceof
++                        FingerprintSettingsRequireScreenOnToAuthPreferenceController screenOn) {
++                    mRequireScreenOnToAuthPreferenceController = screenOn;
++                } else if (controller instanceof
++                        FingerprintSettingsScreenOffUnlockUdfpsPreferenceController screenOff) {
++                    mScreenOffUnlockUdfpsPreferenceController = screenOff;
+                 }
+             }
+-            return controllers;
++            return mControllers;
+         }
+ 
+         @Override
 diff --git a/src/com/android/settings/datausage/CellDataPreference.java b/src/com/android/settings/datausage/CellDataPreference.java
 index a64bc19be9c7c73c655f25e0b99d75471ae73110..2223c111180b0aaa029094d2ab65b4ddf906e08e 100644
 --- a/src/com/android/settings/datausage/CellDataPreference.java
@@ -5150,6 +5329,27 @@ index 79817ba834725a500f23c77243088a42c68022e2..37c6f53ed917c4135e7191f4a4caa127
                  List.of(sensorLocationInternal));
      }
  
+diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
+index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..8fea3c3c3685593eb3408fe4a1a08a9cf5d0e84e 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsFragmentTest.java
+@@ -326,6 +326,16 @@ public class FingerprintSettingsFragmentTest {
+         mFragment.onResume();
+     }
+ 
++    @Test
++    @EnableFlags(android.hardware.biometrics.Flags.FLAG_SCREEN_OFF_UNLOCK_UDFPS)
++    public void udfpsTemporarilyUnavailable_doesNotBindUnlockControls() {
++        ensureScreenOffUnlockConfigEnabled();
++        doReturn(false).when(mFingerprintManager).isHardwareDetected();
++        setUpFragment(false);
++        assertThat(mFragment.findPreference(KEY_REQUIRE_SCREEN_ON_TO_AUTH).isVisible()).isFalse();
++        assertThat(mFragment.findPreference(KEY_SCREEN_OFF_FINGERPRINT_UNLOCK).isVisible()).isFalse();
++    }
++
+     @Ignore("b/315519360")
+     @Test
+     public void testFragmentVisibleWhenNoHardwareDetected() {
 diff --git a/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt b/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt
 index 9fde350915e24b53967a6c537ff46db1fa362e38..aacc1eb17c4b36a6f6d083b68f40cb1b124514d3 100644
 --- a/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt
