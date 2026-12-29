@@ -5541,6 +5541,35 @@ index b65d6c142ff538183b511535860666600b857f25..cd128c34bbba55c321cb537e99bcd8c1
          final AlertDialog alertDialog = ShadowAlertDialogCompat.getLatestAlertDialog();
          assertThat(alertDialog).isNotNull();
  
+diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/SetupFingerprintEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/SetupFingerprintEnrollIntroductionTest.java
+index 1760fad1b5b3dd132536f6a2ce079d7d16e2d573..f71b31e48d70389c4b82db9bc21ad4a8c5df7e27 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/SetupFingerprintEnrollIntroductionTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/SetupFingerprintEnrollIntroductionTest.java
+@@ -48,6 +48,7 @@ import com.android.settings.testutils.shadow.ShadowUserManager;
+ 
+ import com.google.android.setupcompat.PartnerCustomizationLayout;
+ import com.google.android.setupcompat.template.FooterBarMixin;
++import com.google.android.setupdesign.GlifLayout;
+ 
+ import org.junit.After;
+ import org.junit.Before;
+@@ -177,10 +178,12 @@ public class SetupFingerprintEnrollIntroductionTest {
+     public void testKeyguardSecure_shouldFinishWithFingerprintResultSkip() {
+         getShadowKeyguardManager().setIsKeyguardSecure(true);
+ 
+-        mController.create().resume();
+-
+-        PartnerCustomizationLayout layout =
+-                mController.get().findViewById(R.id.setup_wizard_layout);
++        mController.setup();
++        GlifLayout layout = mController.get().findViewById(R.id.setup_wizard_layout);
++        // The expressive setup footer hides Skip until the end of the introduction.
++        Shadows.shadowOf(Looper.getMainLooper()).idle();
++        layout.getScrollView().scrollTo(0, layout.getScrollView().getChildAt(0).getHeight());
++        Shadows.shadowOf(Looper.getMainLooper()).idle();
+         final Button skipButton =
+                 layout.getMixin(FooterBarMixin.class).getSecondaryButtonView();
+         assertWithMessage("Skip visible").that(skipButton.getVisibility()).isEqualTo(View.VISIBLE);
 diff --git a/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt b/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt
 index 9fde350915e24b53967a6c537ff46db1fa362e38..aacc1eb17c4b36a6f6d083b68f40cb1b124514d3 100644
 --- a/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt
