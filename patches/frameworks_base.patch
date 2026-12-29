@@ -129,10 +129,10 @@ index 4d3e467357612383a1f9541795c30c2c51e7c197..b6d7d52a76334331a06455d8d0e08481
       */
 diff --git a/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..270901dcf8fa4199160f956060371fe41afa3dff
+index 0000000000000000000000000000000000000000..543982c8cdc2133023a4195022d8866d107b6be0
 --- /dev/null
 +++ b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
-@@ -0,0 +1,1189 @@
+@@ -0,0 +1,1197 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -645,6 +645,12 @@ index 0000000000000000000000000000000000000000..270901dcf8fa4199160f956060371fe4
 +            finishFailure(origin, exceptionClass);
 +        }
 +
++        private void releasePreview() {
++            if (mPreview == null) return;
++            mPreview.release();
++            mPreview = null;
++        }
++
 +        void finishFailure(String origin, String exceptionClass) {
 +            if (Build.IS_DEBUGGABLE) {
 +                // Fixed phase/origin and exception categories only: no exception messages,
@@ -662,6 +668,8 @@ index 0000000000000000000000000000000000000000..270901dcf8fa4199160f956060371fe4
 +            mHandler.post(() -> {
 +                mAfterInitialize.clear();
 +                try { endCameraUse(); } catch (RuntimeException ignored) { }
++                // Drop only our parcel copy on the owner thread, even if the worker never ACKs.
++                releasePreview();
 +                while (!mQueuedPreviews.isEmpty()) mQueuedPreviews.removeFirst().release();
 +                try { mCallback.onError(Error.HW_UNAVAILABLE, 0); }
 +                catch (RemoteException ignored) { /* The callback owner may have died. */ }
@@ -1240,7 +1248,7 @@ index 0000000000000000000000000000000000000000..270901dcf8fa4199160f956060371fe4
 +                    if (mOperation.state() == HonorLdyAn00FaceOperation.State.FAILED) {
 +                        fail(); return;
 +                    }
-+                    if (mPreview != null) { mPreview.release(); mPreview = null; }
++                    releasePreview();
 +                    if (enrollment) {
 +                        // A canceled enrollment may already have committed a native template.
 +                        // Read only after the owned worker ACK; never query an unknown drain.
@@ -4084,10 +4092,10 @@ index 0000000000000000000000000000000000000000..77d10dc38fcbd26a74b4c9b1fd8b1495
 +rule android.hardware.face.HonorLdyAn00Face** org.lineageos.honorface.test.HonorLdyAn00Face@1
 diff --git a/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb0f790a4122c158d7424af7e5f9b85f6448c2b3
+index 0000000000000000000000000000000000000000..2a62410a99b28fb91faf274e5e852ae88b95bb8c
 --- /dev/null
 +++ b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
-@@ -0,0 +1,1802 @@
+@@ -0,0 +1,1824 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -4929,6 +4937,28 @@ index 0000000000000000000000000000000000000000..fb0f790a4122c158d7424af7e5f9b85f
 +            assertEquals(22, mCallback.enrolledId);
 +            assertTrue(preview.isValid()); // Adapter releases its copy, not framework ownership.
 +            session.close(); mLooper.dispatchAll();
++        } finally { preview.release(); texture.release(); }
++    }
++
++    @Test public void expiredEnrollmentReleasesOnlyTheAdaptersPreview() throws Exception {
++        mVendor.ids = new int[0];
++        ISession session = session();
++        session.generateChallenge(); mLooper.dispatchAll();
++        SurfaceTexture texture = new SurfaceTexture(false);
++        Surface preview = new Surface(texture);
++        try {
++            session.enrollWithOptions(enrollOptions(preview)); mLooper.dispatchAll();
++            assertEquals(1, mVendor.enrollCalls);
++            java.lang.reflect.Field field = session.getClass().getDeclaredField("mPreview");
++            field.setAccessible(true);
++            Surface retained = (Surface) field.get(session);
++            assertTrue(retained.isValid());
++            mDeadlines.moveTimeForward(120_001); mDeadlines.dispatchAll(); mLooper.dispatchAll();
++            assertEquals(Error.HW_UNAVAILABLE, mCallback.error);
++            assertFalse(retained.isValid());
++            assertTrue(preview.isValid());
++            assertSame(session, mOwnership.session);
++            assertEquals(0, mVendor.cancelEnrollCalls);
 +        } finally { preview.release(); texture.release(); }
 +    }
 +
