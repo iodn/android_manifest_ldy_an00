@@ -812,6 +812,54 @@ index be90827b789776057c231dad2c20dc8bb7579dcf..fa120ec255c9b5fa5a4768d930b5cd54
          }
  
          @Override
+diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java
+index f0b5c60ba7acc2153e1c0afde78cb142b0e8f40a..629066c570b683936460819823eb1f156ccdfc4d 100644
+--- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java
++++ b/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceController.java
+@@ -18,6 +18,7 @@ package com.android.settings.biometrics.fingerprint;
+ 
+ import android.content.Context;
+ import android.hardware.fingerprint.FingerprintManager;
++import android.hardware.fingerprint.FingerprintSensorPropertiesInternal;
+ import android.os.UserHandle;
+ import android.provider.Settings;
+ 
+@@ -28,6 +29,8 @@ import com.android.settings.Utils;
+ import com.android.settings.search.BaseSearchIndexProvider;
+ import com.android.settingslib.search.SearchIndexable;
+ 
++import java.util.List;
++
+ /**
+  * Preference controller that controls whether a SFPS device is required to be interactive for
+  * fingerprint authentication to unlock the device.
+@@ -95,13 +98,21 @@ public class FingerprintSettingsRequireScreenOnToAuthPreferenceController
+ 
+     @Override
+     public int getAvailabilityStatus() {
+-        if (mFingerprintManager != null
+-                && mFingerprintManager.isHardwareDetected()) {
+-            return mFingerprintManager.hasEnrolledTemplates(getUserId())
+-                    ? AVAILABLE : CONDITIONALLY_UNAVAILABLE;
+-        } else {
++        if (mFingerprintManager == null || !mFingerprintManager.isHardwareDetected()) {
+             return UNSUPPORTED_ON_DEVICE;
+         }
++        // Lineage also supports wake on rear readers. Under-display sensors have a separate
++        // setting, and an empty sensor list cannot establish support for either control.
++        if (!mFingerprintManager.isPowerbuttonFps()) {
++            List<FingerprintSensorPropertiesInternal> sensors =
++                    mFingerprintManager.getSensorPropertiesInternal();
++            if (sensors.isEmpty()
++                    || sensors.stream().anyMatch(FingerprintSensorPropertiesInternal::isAnyUdfpsType)) {
++                return UNSUPPORTED_ON_DEVICE;
++            }
++        }
++        return mFingerprintManager.hasEnrolledTemplates(getUserId())
++                ? AVAILABLE : CONDITIONALLY_UNAVAILABLE;
+     }
+ 
+     private int getUserHandle() {
 diff --git a/src/com/android/settings/datausage/CellDataPreference.java b/src/com/android/settings/datausage/CellDataPreference.java
 index a64bc19be9c7c73c655f25e0b99d75471ae73110..2223c111180b0aaa029094d2ab65b4ddf906e08e 100644
 --- a/src/com/android/settings/datausage/CellDataPreference.java
@@ -5350,6 +5398,54 @@ index 9964f19224d8ec90d4012cc12d31f5d14c1c53b3..8fea3c3c3685593eb3408fe4a1a08a9c
      @Ignore("b/315519360")
      @Test
      public void testFragmentVisibleWhenNoHardwareDetected() {
+diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceControllerTest.java
+index ebfa6d5d62da3d6e008082846089c707422c79a5..72c2ecd8870b23ae5ae9abfb5d24d51d0efb85e5 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceControllerTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintSettingsRequireScreenOnToAuthPreferenceControllerTest.java
+@@ -24,12 +24,14 @@ import static com.google.common.truth.Truth.assertThat;
+ 
+ import static org.mockito.ArgumentMatchers.anyInt;
+ import static org.mockito.Mockito.eq;
++import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.when;
+ 
+ import android.content.Context;
+ import android.content.pm.PackageManager;
+ import android.hardware.fingerprint.FingerprintManager;
++import android.hardware.fingerprint.FingerprintSensorPropertiesInternal;
+ import android.provider.Settings;
+ 
+ import com.android.settings.testutils.shadow.ShadowUtils;
+@@ -46,6 +48,8 @@ import org.robolectric.RuntimeEnvironment;
+ import org.robolectric.annotation.Config;
+ import org.robolectric.util.ReflectionHelpers;
+ 
++import java.util.List;
++
+ @RunWith(RobolectricTestRunner.class)
+ @Config(shadows = {ShadowUtils.class})
+ public class FingerprintSettingsRequireScreenOnToAuthPreferenceControllerTest {
+@@ -138,6 +142,19 @@ public class FingerprintSettingsRequireScreenOnToAuthPreferenceControllerTest {
+         assertThat(mController.getAvailabilityStatus()).isEqualTo(UNSUPPORTED_ON_DEVICE);
+     }
+ 
++    @Test
++    public void screenOnSetting_distinguishesUnderDisplayFromRearReaders() {
++        configure_hardwareDetected_isSfps_hasEnrolledTemplates(true, false, true);
++        FingerprintSensorPropertiesInternal sensor = mock(FingerprintSensorPropertiesInternal.class);
++        when(mFingerprintManager.getSensorPropertiesInternal()).thenReturn(List.of(sensor));
++
++        when(sensor.isAnyUdfpsType()).thenReturn(true);
++        assertThat(mController.getAvailabilityStatus()).isEqualTo(UNSUPPORTED_ON_DEVICE);
++
++        when(sensor.isAnyUdfpsType()).thenReturn(false);
++        assertThat(mController.getAvailabilityStatus()).isEqualTo(AVAILABLE);
++    }
++
+     private void configure_hardwareDetected_isSfps_hasEnrolledTemplates(
+             boolean isHardwareDetected, boolean isPowerbuttonFps, boolean hasEnrolledTemplates) {
+         when(mFingerprintManager.isHardwareDetected()).thenReturn(isHardwareDetected);
 diff --git a/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt b/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt
 index 9fde350915e24b53967a6c537ff46db1fa362e38..aacc1eb17c4b36a6f6d083b68f40cb1b124514d3 100644
 --- a/tests/robotests/src/com/android/settings/deviceinfo/batteryinfo/BatteryInfoApiScreenTest.kt
