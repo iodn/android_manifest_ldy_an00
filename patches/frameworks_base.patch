@@ -129,10 +129,10 @@ index 4d3e467357612383a1f9541795c30c2c51e7c197..b6d7d52a76334331a06455d8d0e08481
       */
 diff --git a/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d6735554b839
+index 0000000000000000000000000000000000000000..af95f3d8ab09419ca9063b6435a661422fe37af8
 --- /dev/null
 +++ b/core/java/android/hardware/face/HonorLdyAn00FaceAdapter.java
-@@ -0,0 +1,1136 @@
+@@ -0,0 +1,1180 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -144,6 +144,9 @@ index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d673
 +import android.hardware.biometrics.common.ICancellationSignal;
 +import android.hardware.biometrics.common.OperationContext;
 +import android.hardware.biometrics.common.SensorStrength;
++import android.hardware.biometrics.face.AcquiredInfo;
++import android.hardware.biometrics.face.AuthenticationFrame;
++import android.hardware.biometrics.face.BaseFrame;
 +import android.hardware.biometrics.face.EnrollmentStageConfig;
 +import android.hardware.biometrics.face.Error;
 +import android.hardware.biometrics.face.FaceEnrollOptions;
@@ -456,6 +459,7 @@ index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d673
 +        CameraUse mCameraUse;
 +        final class CameraUse {
 +            volatile boolean revoked;
++            byte lastHint = AcquiredInfo.UNKNOWN;
 +            HonorLdyAn00FaceOperation.Ticket ticket;
 +        }
 +
@@ -908,6 +912,17 @@ index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d673
 +            return true;
 +        }
 +
++        private void reportAuthHint(byte hint, boolean terminal) {
++            CameraUse use = mCameraUse;
++            if (use == null || (!terminal && use.lastHint == hint) || !continueCameraUse()) return;
++            use.lastHint = hint;
++            AuthenticationFrame frame = new AuthenticationFrame();
++            frame.data = new BaseFrame();
++            frame.data.acquiredInfo = hint;
++            frame.data.isCancellable = terminal;
++            notifyFramework(() -> mCallback.onAuthenticationFrame(frame));
++        }
++
 +        private void authenticated(int rawFirst, CameraUse use) {
 +            invoke(() -> {
 +                if (cameraBlocked(use)) {
@@ -1107,7 +1122,16 @@ index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d673
 +
 +        private final HonorLdyAn00FaceVendorClient.ClientCallback mVendorCallback =
 +                new HonorLdyAn00FaceVendorClient.ClientCallback() {
-+            @Override void onAuthenticationAcquired(int acquired) { }
++            @Override void onAuthenticationAcquired(int acquired) {
++                byte hint = authenticationHint(acquired);
++                if (hint == AcquiredInfo.UNKNOWN) return;
++                final HonorLdyAn00FaceOperation.Ticket ticket = mOperation.running(
++                        HonorLdyAn00FaceOperation.Kind.AUTHENTICATE);
++                if (ticket == null) return;
++                mHandler.post(() -> {
++                    if (mOperation.running(ticket.kind) == ticket) reportAuthHint(hint, false);
++                });
++            }
 +            @Override void onEnrollAcquired(int acquired, int process) {
 +                // Native process is not percent; packed coordinates are not acquisition enums.
 +            }
@@ -1129,7 +1153,11 @@ index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d673
 +                            || (faceId == -1 && mIds.length == 1))) {
 +                        terminal(HonorLdyAn00FaceOperation.Kind.AUTHENTICATE,
 +                                () -> authenticated(faceId, use));
-+                    } else if (error == 3) {
++                    } else if (error == 3 || error == 11) { // COMPARE_FAIL or NOT_GAZE.
++                        if (error == 11 && mOperation.running(
++                                HonorLdyAn00FaceOperation.Kind.AUTHENTICATE) != null) {
++                            reportAuthHint(AcquiredInfo.POOR_GAZE, true);
++                        }
 +                        terminal(HonorLdyAn00FaceOperation.Kind.AUTHENTICATE,
 +                                () -> completeCameraUse(use, Session.this::rejected));
 +                    } else {
@@ -1259,6 +1287,22 @@ index 0000000000000000000000000000000000000000..c2f4672fd0d2a2bfb0c3b8f280a6d673
 +            return copied;
 +        } finally { parcel.recycle(); }
 +    }
++    // Honor AcquireInfo applies only to the authentication callback. Enrollment uses a
++    // different payload and the result codes have their own namespace.
++    private static byte authenticationHint(int acquired) {
++        switch (acquired) {
++            case 5: return AcquiredInfo.NOT_DETECTED;
++            case 6: return AcquiredInfo.TOO_FAR;
++            case 7: return AcquiredInfo.TOO_CLOSE;
++            case 21: return AcquiredInfo.FACE_OBSCURED;
++            case 22: case 36: return AcquiredInfo.POOR_GAZE; // EYE_CLOSE or NOT_GAZE.
++            case 30: return AcquiredInfo.TOO_DARK;
++            case 31: return AcquiredInfo.TOO_BRIGHT;
++            case 33: return AcquiredInfo.TOO_MUCH_MOTION;
++            default: return AcquiredInfo.UNKNOWN;
++        }
++    }
++
 +    private static byte mapError(int error) {
 +        switch (error) {
 +            case 2: return Error.CANCELED;
@@ -4031,10 +4075,10 @@ index 0000000000000000000000000000000000000000..77d10dc38fcbd26a74b4c9b1fd8b1495
 +rule android.hardware.face.HonorLdyAn00Face** org.lineageos.honorface.test.HonorLdyAn00Face@1
 diff --git a/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6c15e5e95c65cf748724212894e73651b548d89
+index 0000000000000000000000000000000000000000..f74ee4d8dcf400b4003b17e9f9c296ae1d095f31
 --- /dev/null
 +++ b/core/tests/honorface/src/android/hardware/face/HonorLdyAn00FaceAdapterTest.java
-@@ -0,0 +1,1701 @@
+@@ -0,0 +1,1756 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -4047,6 +4091,8 @@ index 0000000000000000000000000000000000000000..a6c15e5e95c65cf748724212894e7365
 +import android.hardware.biometrics.common.ICancellationSignal;
 +import android.hardware.biometrics.common.SensorStrength;
 +import android.graphics.SurfaceTexture;
++import android.hardware.biometrics.face.AcquiredInfo;
++import android.hardware.biometrics.face.AuthenticationFrame;
 +import android.hardware.biometrics.face.Error;
 +import android.hardware.biometrics.face.FaceEnrollOptions;
 +import android.hardware.biometrics.face.Feature;
@@ -4418,6 +4464,51 @@ index 0000000000000000000000000000000000000000..a6c15e5e95c65cf748724212894e7365
 +        assertEquals(11, mCallback.faceId);
 +        assertNull(mCallback.hat);
 +        session.close(); mLooper.dispatchAll();
++    }
++
++    @Test public void authGuidanceIsScopedToOneRunningAttempt() throws Exception {
++        ISession session = session();
++        mVendor.emit(1, 36); // Idle.
++        session.authenticate(0); mLooper.dispatchAll();
++        for (int code : new int[]{5, 6, 7, 30, 31, 36, 36, 22, 38, 44, 45, 999}) {
++            mVendor.emit(1, code);
++        }
++        mLooper.dispatchAll();
++        assertEquals(List.of(AcquiredInfo.NOT_DETECTED, AcquiredInfo.TOO_FAR,
++                AcquiredInfo.TOO_CLOSE, AcquiredInfo.TOO_DARK, AcquiredInfo.TOO_BRIGHT,
++                AcquiredInfo.POOR_GAZE), mCallback.guidance);
++        assertEquals(0, mCallback.authSucceeded);
++        assertEquals(0, mCallback.authFailed);
++        mVendor.authResult(11, 0);
++        mVendor.emit(1, 6); // Terminal already queued.
++        mVendor.cancelAck(2); mLooper.dispatchAll();
++        assertEquals(6, mCallback.guidance.size());
++        assertEquals(1, mCallback.authSucceeded);
++
++        ICancellationSignal signal = session.authenticate(0); mLooper.dispatchAll();
++        mVendor.emit(1, 22); // Same hint is allowed in a new attempt.
++        signal.cancel();
++        mVendor.emit(1, 30);
++        mVendor.cancelAck(2); mLooper.dispatchAll();
++        assertEquals(7, mCallback.guidance.size());
++        assertFalse(mCallback.hintEndsAttempt);
++        assertEquals(AcquiredInfo.POOR_GAZE, (byte) mCallback.guidance.get(6));
++        assertEquals(Error.CANCELED, mCallback.error);
++    }
++
++    @Test public void finalNotGazingRejectsOnceAfterDrain() throws Exception {
++        ISession session = session();
++        session.authenticate(0); mLooper.dispatchAll();
++        mVendor.authResult(11, 11);
++        mVendor.authResult(11, 0); mLooper.dispatchAll();
++        assertEquals(List.of(AcquiredInfo.POOR_GAZE), mCallback.guidance);
++        assertTrue(mCallback.hintEndsAttempt);
++        assertEquals(0, mCallback.authFailed);
++        mVendor.cancelAck(2); mLooper.dispatchAll();
++        assertEquals(1, mCallback.authFailed);
++        assertEquals(1, mLockout.record.attempts);
++        assertEquals(0, mCallback.authSucceeded);
++        assertEquals(0, mCallback.errors);
 +    }
 +
 +    private void assertOwnedAuth(int rawFirst, int error, boolean success) throws Exception {
@@ -5608,7 +5699,15 @@ index 0000000000000000000000000000000000000000..a6c15e5e95c65cf748724212894e7365
 +    private static final class RecordingCallback extends ISessionCallback.Default {
 +        final Binder binder = new Binder();
 +        int authSucceeded, faceId, error, errors, lockoutCleared, timedLockouts, sessionClosed;
-+        int enrollments, enrolledId;
++        int enrollments, enrolledId, authFailed;
++        final java.util.ArrayList<Byte> guidance = new java.util.ArrayList<>();
++        boolean hintEndsAttempt;
++        @Override public void onAuthenticationFrame(AuthenticationFrame frame) {
++            hintEndsAttempt = frame.data.isCancellable;
++            assertEquals(0, frame.data.vendorCode);
++            guidance.add(frame.data.acquiredInfo);
++        }
++        @Override public void onAuthenticationFailed() { authFailed++; }
 +        long challenge, revoked, authenticatorId = -1;
 +        HardwareAuthToken hat;
 +        int[] enumerated, removed;
