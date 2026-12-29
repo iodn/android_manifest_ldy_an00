@@ -6794,7 +6794,7 @@ index 45c1b2bf303f7633620c68bb13ce670ecd8f5695..ec15635fb62b00c4e557789dd3893e5d
      public void testFaceEnrollEducation_hasDescription() {
          setupActivity();
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
-index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e36c47c1981983f387e9f87cff8fbdc7ecfcb36f 100644
+index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e510c6b2fc3cd1a1510d5237b77bebe4ad814160 100644
 --- a/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceEnrollIntroductionTest.java
 @@ -113,6 +113,8 @@ import org.robolectric.shadows.ShadowBiometricManager;
@@ -6835,7 +6835,24 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e36c47c1981983f387e9f87cff8fbdc7
      @Test
      public void testOnCreate() {
          setupActivityWithGenerateChallenge(new Intent());
-@@ -453,8 +477,16 @@ public class FaceEnrollIntroductionTest {
+@@ -368,12 +392,15 @@ public class FaceEnrollIntroductionTest {
+     }
+ 
+     @Test
+-    @Ignore("b/295325503")
+     public void testOnCreateToGenerateChallenge() {
+         setupActivityWithGenerateChallenge(
+                 new Intent().putExtra(ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 1L));
+         mActivity.mGateKeeperAction = GateKeeperAction.RETURN_BYTE_ARRAY;
+         mController.create();
++
++        verify(mFaceManager).generateChallenge(anyInt(), any());
++        assertThat(mActivity.isFinishing()).isFalse();
++        assertThat(mActivity.getNextButton().isEnabled()).isTrue();
+     }
+ 
+     @Test
+@@ -453,8 +480,16 @@ public class FaceEnrollIntroductionTest {
                  true /* supportsFaceDetection */,
                  true /* supportsSelfIllumination */,
                  false /* resetLockoutRequiresChallenge */));
@@ -6853,7 +6870,7 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e36c47c1981983f387e9f87cff8fbdc7
          assertThat(getGlifLayout(mActivity).getDescriptionText().toString()).isEqualTo(
                  mContext.getString(R.string.security_settings_face_enroll_introduction_message));
          assertThat(mActivity.findViewById(R.id.info_row_less_secure).getVisibility()).isEqualTo(
-@@ -536,20 +568,32 @@ public class FaceEnrollIntroductionTest {
+@@ -536,20 +571,32 @@ public class FaceEnrollIntroductionTest {
          setFaceManagerToHave(1 /* numEnrollments */);
          final Intent intent = new Intent();
          intent.putExtra(ChooseLockSettingsHelper.EXTRA_KEY_CHALLENGE_TOKEN, new byte[0]);
@@ -6895,7 +6912,7 @@ index 1de07e20e0c38d70fae79f4b69c7e70f10ee901b..e36c47c1981983f387e9f87cff8fbdc7
      }
  
      @Test
-@@ -788,6 +832,16 @@ public class FaceEnrollIntroductionTest {
+@@ -788,6 +835,16 @@ public class FaceEnrollIntroductionTest {
          assertThat(intent.hasExtra(MultiBiometricEnrollHelper.EXTRA_ENROLL_AFTER_FINGERPRINT)).isFalse();
      }
  
