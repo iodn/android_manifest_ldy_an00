@@ -169,15 +169,15 @@
     },
     {
       "path": "packages/apps/Settings",
-      "revision": "ad38049d1f4c24499ee046fb6cbde89804774959",
-      "tree": "57d3b784a65d01ad020aadc294d188e07ca47c75",
+      "revision": "d96957200f842f52e2d474cbceac6a25fb289816",
+      "tree": "158e0fd68ceb3a776645cb3c1b30f92f93011cea",
       "base_revision": "31b1a9f1cab9638bc6af9f4e6412fbf3b3a7947a",
       "patch": "packages_apps_Settings.patch",
-      "patch_sha256": "6dc8679a5dfe67606fd6ee186784ee670c781709e0f3a53f0385ac4ac2d64267",
+      "patch_sha256": "6ada9ae88d986286e415e30d0765102606cbf729f04a98265da8168a1dabd5fb",
       "patch_tree_verified": true,
       "remote_url": "https://github.com/LineageOS/android_packages_apps_Settings",
-      "target_snapshot_revision": "ad38049d1f4c24499ee046fb6cbde89804774959",
-      "target_snapshot_tree": "57d3b784a65d01ad020aadc294d188e07ca47c75",
+      "target_snapshot_revision": "d96957200f842f52e2d474cbceac6a25fb289816",
+      "target_snapshot_tree": "158e0fd68ceb3a776645cb3c1b30f92f93011cea",
       "historical_public_snapshot": {
         "revision": "8397134ae4ee640f1a26eb9f12d9eddb91650b89",
         "tree": "5f22ecf62a013dbae9b9d336782b93681ddf3489"
