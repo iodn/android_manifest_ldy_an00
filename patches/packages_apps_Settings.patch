@@ -839,6 +839,118 @@ index e64327c61931e0918b772440f850470576066565..01331775a65a80c434c383a33d68965b
                      }
                  });
      }
+diff --git a/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java
+index ea214fdfb8d3030312f04792b7355bbc6a7e5448..8d0fe3ebe4490d6495c3cf84e42309fc50534865 100644
+--- a/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java
++++ b/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceController.java
+@@ -32,7 +32,6 @@ import android.widget.Toast;
+ import android.window.OnBackInvokedCallback;
+ 
+ import androidx.annotation.NonNull;
+-import androidx.annotation.Nullable;
+ import androidx.annotation.VisibleForTesting;
+ import androidx.preference.Preference;
+ 
+@@ -66,10 +65,6 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+             implements OnBackInvokedCallback {
+         private static final String KEY_IS_CONVENIENCE = "is_convenience";
+         private DialogInterface.OnClickListener mOnClickListener;
+-        @Nullable
+-        private AlertDialog mDialog = null;
+-        @Nullable
+-        private Preference mFaceUnlockPreference = null;
+ 
+         /** Returns the new instance of the class */
+         public static ConfirmRemoveDialog newInstance(boolean isConvenience) {
+@@ -107,42 +102,44 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+ 
+             builder.setTitle(R.string.security_settings_face_settings_remove_dialog_title)
+                     .setMessage(dialogMessageRes)
+-                    .setPositiveButton(R.string.delete, mOnClickListener)
+-                    .setNegativeButton(R.string.cancel, mOnClickListener);
+-            mDialog = builder.create();
+-            mDialog.setCanceledOnTouchOutside(false);
+-            mDialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this);
+-            return mDialog;
++                    .setPositiveButton(R.string.delete, this::onClick)
++                    .setNegativeButton(R.string.cancel, this::onClick);
++            final AlertDialog dialog = builder.create();
++            dialog.setCanceledOnTouchOutside(false);
++            dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this);
++            return dialog;
+         }
+ 
+         public void setOnClickListener(DialogInterface.OnClickListener listener) {
+             mOnClickListener = listener;
+         }
+ 
+-        public void setPreference(@Nullable Preference preference) {
+-            mFaceUnlockPreference = preference;
+-        }
+-
+-        public void unregisterOnBackInvokedCallback() {
+-            if (mDialog != null) {
+-                mDialog.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(this);
++        private void onClick(DialogInterface dialog, int which) {
++            // The active controller can change after the dialog has been created.
++            if (mOnClickListener != null) {
++                mOnClickListener.onClick(dialog, which);
+             }
+         }
+ 
+         @Override
+         public void onBackInvoked() {
+-            if (mDialog != null) {
+-                mDialog.cancel();
++            if (getDialog() != null) {
++                getDialog().cancel();
+             }
+-            unregisterOnBackInvokedCallback();
++        }
+ 
+-            if (mFaceUnlockPreference != null) {
+-                final Button removeButton = ((LayoutPreference) mFaceUnlockPreference)
+-                        .findViewById(R.id.security_settings_face_settings_remove_button);
+-                if (removeButton != null) {
+-                    removeButton.setEnabled(true);
+-                }
++        @Override
++        public void onCancel(@NonNull DialogInterface dialog) {
++            super.onCancel(dialog);
++            onClick(dialog, DialogInterface.BUTTON_NEGATIVE);
++        }
++
++        @Override
++        public void onDestroyView() {
++            if (getDialog() != null) {
++                getDialog().getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(this);
+             }
++            super.onDestroyView();
+         }
+     }
+ 
+@@ -220,13 +217,6 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+                 }
+                 mRemoving = false;
+             }
+-
+-            final ConfirmRemoveDialog removeDialog =
+-                    (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
+-                            .findFragmentByTag(ConfirmRemoveDialog.class.getName());
+-            if (removeDialog != null) {
+-                removeDialog.unregisterOnBackInvokedCallback();
+-            }
+         }
+     };
+ 
+@@ -268,7 +258,6 @@ public class FaceSettingsRemoveButtonPreferenceController extends BasePreference
+                 (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
+                         .findFragmentByTag(ConfirmRemoveDialog.class.getName());
+         if (removeDialog != null) {
+-            removeDialog.setPreference(mPreference);
+             mRemoving = true;
+             removeDialog.setOnClickListener(mOnConfirmDialogClickListener);
+         }
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java b/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
 index b41ebc1bdd00d8265f35d7d5cc18b9e8dd470e0d..6e5360b1dbd94d3267f3e052aa23e7d23151448c 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollIntroduction.java
@@ -5808,6 +5920,133 @@ index f4896e483356be146d692698d2bf76f6d9fa8c38..ac60c1c3b4f2f8dab91b22d28a20fb51
      @Test
      public void testNoFaceFeature_shouldNotAddAuthenticatorsRegisteredCallback() {
          setupNoFaceFeature();
+diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java
+index 5faf64116c07b9a0649da59ed39cb7c8d7620769..6da0a7bea318372320b8ed00eb5798ed32a5f670 100644
+--- a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java
++++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsRemoveButtonPreferenceControllerTest.java
+@@ -18,25 +18,33 @@ package com.android.settings.biometrics.face;
+ 
+ import static com.google.common.truth.Truth.assertThat;
+ 
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.spy;
++import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+ import static org.robolectric.Shadows.shadowOf;
+ 
++import android.app.AlertDialog;
+ import android.app.Application;
+ import android.content.Context;
++import android.content.DialogInterface;
+ import android.content.pm.PackageManager;
+ import android.hardware.face.FaceManager;
++import android.os.Looper;
+ 
++import androidx.fragment.app.FragmentActivity;
++import androidx.preference.Preference;
+ import androidx.test.core.app.ApplicationProvider;
+ 
+ import com.android.settings.R;
+ import com.android.settings.SettingsActivity;
+ import com.android.settings.biometrics.face.FaceSettingsRemoveButtonPreferenceController.ConfirmRemoveDialog;
++import com.android.settings.flags.Flags;
+ import com.android.settings.testutils.shadow.ShadowUserManager;
+ import com.android.settingslib.widget.LayoutPreference;
+ 
+ import org.junit.Before;
+-import org.junit.Ignore;
+ import org.junit.Rule;
+ import org.junit.Test;
+ import org.junit.runner.RunWith;
+@@ -48,7 +56,6 @@ import org.robolectric.RobolectricTestRunner;
+ import org.robolectric.RuntimeEnvironment;
+ import org.robolectric.annotation.Config;
+ 
+-@Ignore("b/295325503")
+ @RunWith(RobolectricTestRunner.class)
+ @Config(shadows = {ShadowUserManager.class})
+ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+@@ -64,7 +71,7 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+     private SettingsActivity mActivity;
+     private Context mContext;
+     private FaceSettingsRemoveButtonPreferenceController mController;
+-    private LayoutPreference mPreference;
++    private Preference mPreference;
+ 
+     @Before
+     public void setUp() {
+@@ -74,10 +81,16 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+         shadowOf((Application) ApplicationProvider.getApplicationContext())
+                 .setSystemService(Context.FACE_SERVICE, mFaceManager);
+ 
+-        mPreference = new LayoutPreference(mContext, R.layout.face_remove_button);
++        when(mFaceManager.isHardwareDetected()).thenReturn(true);
++        mPreference = Flags.biometricsOnboardingEducation()
++                ? new FacePreference(mContext)
++                : new LayoutPreference(mContext, R.layout.face_remove_button);
++        mPreference.setKey(TEST_PREF_KEY);
+         mController = new FaceSettingsRemoveButtonPreferenceController(mContext, TEST_PREF_KEY);
+ 
+-        mActivity = spy(Robolectric.buildActivity(SettingsActivity.class).create().get());
++        FragmentActivity host = Robolectric.buildActivity(FragmentActivity.class).setup().get();
++        mActivity = mock(SettingsActivity.class);
++        when(mActivity.getSupportFragmentManager()).thenReturn(host.getSupportFragmentManager());
+         mController.setActivity(mActivity);
+     }
+ 
+@@ -87,8 +100,8 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+         mController.updateState(mPreference);
+         assertThat(mController.mRemoving).isFalse();
+ 
+-        mController.onClick(
+-                mPreference.findViewById(R.id.security_settings_face_settings_remove_button));
++        mController.onPreferenceClick(mPreference);
++        mActivity.getSupportFragmentManager().executePendingTransactions();
+ 
+         ConfirmRemoveDialog removeDialog =
+                 (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
+@@ -96,7 +109,6 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+         assertThat(removeDialog).isNotNull();
+         assertThat(mController.mRemoving).isTrue();
+ 
+-
+         // Simulate rotation, a new controller mController2 is created and updateState() is called.
+         // Since the dialog hasn't been dismissed, so mController2.mRemoving should be true
+         FaceSettingsRemoveButtonPreferenceController controller2 =
+@@ -105,5 +117,32 @@ public class FaceSettingsRemoveButtonPreferenceControllerTest {
+         assertThat(controller2.mRemoving).isFalse();
+         controller2.updateState(mPreference);
+         assertThat(controller2.mRemoving).isTrue();
++
++        removeDialog.onBackInvoked();
++        shadowOf(Looper.getMainLooper()).idle();
++
++        assertThat(controller2.mRemoving).isFalse();
++        assertThat(removeDialog.getDialog()).isNull();
++    }
++
++    @Test
++    public void cancelAfterRotation_usesCurrentController() {
++        mController.updateState(mPreference);
++        mController.onPreferenceClick(mPreference);
++        mActivity.getSupportFragmentManager().executePendingTransactions();
++        ConfirmRemoveDialog dialog = (ConfirmRemoveDialog) mActivity.getSupportFragmentManager()
++                .findFragmentByTag(ConfirmRemoveDialog.class.getName());
++        FaceSettingsRemoveButtonPreferenceController current =
++                new FaceSettingsRemoveButtonPreferenceController(mContext, TEST_PREF_KEY);
++        current.setActivity(mActivity);
++        current.updateState(mPreference);
++        assertThat(current.mRemoving).isTrue();
++
++        ((AlertDialog) dialog.requireDialog()).getButton(DialogInterface.BUTTON_NEGATIVE)
++                .performClick();
++        shadowOf(Looper.getMainLooper()).idle();
++
++        assertThat(current.mRemoving).isFalse();
++        verify(mFaceManager, never()).getEnrolledFaces(0);
+     }
+ }
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..1b9e248ee4fb8f64d0bc5f66201f3e6b348be67c
