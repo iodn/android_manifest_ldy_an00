@@ -588,10 +588,21 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..0f4e496610955f7ee3788d4dc2517b11
  
      @Override
 diff --git a/src/com/android/settings/biometrics/face/FaceSettings.java b/src/com/android/settings/biometrics/face/FaceSettings.java
-index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..a6387fda3103f8c5fbf820233095ad0a86b229dc 100644
+index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..b8ba55e6da2b32871984ab5ec6b1aa181779e72e 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettings.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettings.java
-@@ -174,6 +174,8 @@ public class FaceSettings extends DashboardFragment {
+@@ -129,7 +129,9 @@ public class FaceSettings extends DashboardFragment {
+ 
+         // Disable the toggles until the user re-enrolls
+         for (Preference preference : mTogglePreferences) {
+-            preference.setEnabled(false);
++            if (preference != null) {
++                preference.setEnabled(false);
++            }
+         }
+ 
+         // Hide the "remove" button and show the "set up face authentication" button.
+@@ -174,6 +176,8 @@ public class FaceSettings extends DashboardFragment {
      public void onSaveInstanceState(Bundle outState) {
          super.onSaveInstanceState(outState);
          outState.putByteArray(KEY_TOKEN, mToken);
@@ -600,7 +611,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..a6387fda3103f8c5fbf820233095ad0a
          outState.putBoolean(KEY_CONFIRMING_PASSWORD, mConfirmingPassword);
      }
  
-@@ -302,6 +304,9 @@ public class FaceSettings extends DashboardFragment {
+@@ -302,6 +306,9 @@ public class FaceSettings extends DashboardFragment {
  
          if (savedInstanceState != null) {
              mToken = savedInstanceState.getByteArray(KEY_TOKEN);
@@ -610,7 +621,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..a6387fda3103f8c5fbf820233095ad0a
              mConfirmingPassword = savedInstanceState.getBoolean(KEY_CONFIRMING_PASSWORD);
          }
  
-@@ -386,22 +391,26 @@ public class FaceSettings extends DashboardFragment {
+@@ -386,22 +393,26 @@ public class FaceSettings extends DashboardFragment {
          super.onActivityResult(requestCode, resultCode, data);
  
          if (requestCode == CONFIRM_REQUEST || requestCode == CHOOSE_LOCK_GENERIC_REQUEST) {
@@ -650,7 +661,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..a6387fda3103f8c5fbf820233095ad0a
              }
          } else if (requestCode == ENROLL_REQUEST) {
              if (resultCode == RESULT_TIMEOUT) {
-@@ -469,24 +478,14 @@ public class FaceSettings extends DashboardFragment {
+@@ -469,24 +480,14 @@ public class FaceSettings extends DashboardFragment {
                  mConfirmingPassword = false;
              });
          } else {
@@ -5550,10 +5561,10 @@ index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae3
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ba333edd3e206a8d8adeb43e54d55474ea8f6d12
+index 0000000000000000000000000000000000000000..1b9e248ee4fb8f64d0bc5f66201f3e6b348be67c
 --- /dev/null
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,92 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -5566,19 +5577,48 @@ index 0000000000000000000000000000000000000000..ba333edd3e206a8d8adeb43e54d55474
 +import static com.android.settings.biometrics.BiometricEnrollBase.CHOOSE_LOCK_GENERIC_REQUEST;
 +import static com.android.settings.biometrics.BiometricEnrollBase.CONFIRM_REQUEST;
 +
++import static org.mockito.Mockito.mock;
 +import static org.mockito.Mockito.spy;
 +import static org.mockito.Mockito.verify;
 +
 +import android.content.Intent;
++
++import androidx.preference.Preference;
++import androidx.preference.PreferenceCategory;
 +
 +import com.android.settings.password.ChooseLockSettingsHelper;
 +
 +import org.junit.Test;
 +import org.junit.runner.RunWith;
 +import org.robolectric.RobolectricTestRunner;
++import org.robolectric.util.ReflectionHelpers;
++
++import java.util.Arrays;
 +
 +@RunWith(RobolectricTestRunner.class)
 +public class FaceSettingsResultTest {
++    @Test
++    public void faceRemoved_optionalToggleMissing_disablesRemainingControls() {
++        FaceSettings settings = new FaceSettings();
++        Preference keyguard = mock(Preference.class);
++        Preference enroll = mock(Preference.class);
++        Preference remove = mock(Preference.class);
++        ReflectionHelpers.setField(settings, "mTogglePreferences", Arrays.asList(null, keyguard));
++        ReflectionHelpers.setField(settings, "mEnrollButton", enroll);
++        ReflectionHelpers.setField(settings, "mRemoveButton", remove);
++        ReflectionHelpers.setField(settings, "mFaceEnrolledCategory", mock(PreferenceCategory.class));
++        ReflectionHelpers.setField(settings, "mFaceEnrollButton", enroll);
++        ReflectionHelpers.setField(settings, "mFaceRemoveButton", remove);
++        FaceSettingsRemoveButtonPreferenceController.Listener listener =
++                ReflectionHelpers.getField(settings, "mRemovalListener");
++
++        listener.onRemoved();
++
++        verify(keyguard).setEnabled(false);
++        verify(enroll).setVisible(true);
++        verify(remove).setVisible(false);
++    }
++
 +    @Test
 +    public void confirmationWithoutData_stopsBeforeRequestingAuthentication() {
 +        FaceSettings settings = spy(new FaceSettings());
