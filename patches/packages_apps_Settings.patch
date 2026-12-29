@@ -591,6 +591,48 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..80e6fe2ed3a958729bb0533fa1ab5146
              mConfirmingPassword = savedInstanceState.getBoolean(KEY_CONFIRMING_PASSWORD);
          }
  
+diff --git a/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
+index 1c3653e152c98443bf95addbfb8187404d28c6cc..4d267def6a63c04826cd6f3be6df2fa32229fa79 100644
+--- a/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
++++ b/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceController.java
+@@ -29,6 +29,7 @@ import androidx.preference.TwoStatePreference;
+ import com.android.settings.R;
+ import com.android.settings.Utils;
+ import com.android.settings.flags.Flags;
++import com.android.settings.overlay.FeatureFactory;
+ 
+ /**
+  * Preference controller that manages the ability to use face authentication with/without
+@@ -110,6 +111,9 @@ public class FaceSettingsAttentionPreferenceController extends FaceSettingsPrefe
+ 
+     @Override
+     public boolean isChecked() {
++        if (!isAvailable()) {
++            return false;
++        }
+         if (!FaceSettings.isFaceHardwareDetected(mContext)) {
+             return true;
+         }
+@@ -123,6 +127,9 @@ public class FaceSettingsAttentionPreferenceController extends FaceSettingsPrefe
+ 
+     @Override
+     public boolean setChecked(boolean isChecked) {
++        if (!isAvailable()) {
++            return false;
++        }
+         mMetricsFeatureProvider.action(mContext,
+                 SettingsEnums.ACTION_FACE_REQUIRE_ATTENTION_FROM_SETTINGS, isChecked);
+         // Optimistically update state and set to disabled until we know it succeeded.
+@@ -134,6 +141,8 @@ public class FaceSettingsAttentionPreferenceController extends FaceSettingsPrefe
+ 
+     @Override
+     public int getAvailabilityStatus() {
+-        return AVAILABLE;
++        // Match FaceSettings before the first update, including search and deep links.
++        return FeatureFactory.getFeatureFactory().getFaceFeatureProvider()
++                .isAttentionSupported(mContext) ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
+     }
+ }
 diff --git a/src/com/android/settings/datausage/CellDataPreference.java b/src/com/android/settings/datausage/CellDataPreference.java
 index a64bc19be9c7c73c655f25e0b99d75471ae73110..2223c111180b0aaa029094d2ab65b4ddf906e08e 100644
 --- a/src/com/android/settings/datausage/CellDataPreference.java
@@ -5044,6 +5086,56 @@ index 0000000000000000000000000000000000000000..563c55a3eb05f6bc578cf764efabe73f
 +        assertEquals(17L, state.getLong(
 +                com.android.settings.biometrics.BiometricEnrollBase.EXTRA_KEY_CHALLENGE));
 +        assertArrayEquals(new byte[]{1, 2, 3}, state.getByteArray("hw_auth_token"));
++    }
++}
+diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..2945e332f7c9bbcde8a734de96750ae36b3e0ce5
+--- /dev/null
++++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsAttentionPreferenceControllerTest.java
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.settings.biometrics.face;
++
++import static com.google.common.truth.Truth.assertThat;
++
++import static org.mockito.Mockito.when;
++
++import android.content.Context;
++
++import androidx.test.core.app.ApplicationProvider;
++
++import com.android.settings.testutils.FakeFeatureFactory;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++
++@RunWith(RobolectricTestRunner.class)
++public class FaceSettingsAttentionPreferenceControllerTest {
++    @Test
++    public void noAttentionSupport_doesNotExposeOrRequestTheFeature() {
++        Context context = ApplicationProvider.getApplicationContext();
++        FakeFeatureFactory factory = FakeFeatureFactory.setupForTest();
++        when(factory.mFaceFeatureProvider.isAttentionSupported(context)).thenReturn(false);
++        FaceSettingsAttentionPreferenceController controller =
++                new FaceSettingsAttentionPreferenceController(context);
++
++        assertThat(controller.isAvailable()).isFalse();
++        assertThat(controller.isChecked()).isFalse();
++        assertThat(controller.setChecked(true)).isFalse();
++    }
++
++    @Test
++    public void attentionSupported_keepsStandardControl() {
++        Context context = ApplicationProvider.getApplicationContext();
++        FakeFeatureFactory factory = FakeFeatureFactory.setupForTest();
++        when(factory.mFaceFeatureProvider.isAttentionSupported(context)).thenReturn(true);
++
++        assertThat(new FaceSettingsAttentionPreferenceController(context).isAvailable()).isTrue();
 +    }
 +}
 diff --git a/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollFindSensorTest.java b/tests/robotests/src/com/android/settings/biometrics/fingerprint/FingerprintEnrollFindSensorTest.java
