@@ -830,7 +830,7 @@ index 21438312ae3d9519ab1de4f89e313c37c75f55a3..f6ddadbd008c3d45f962f3d32176ea3a
  
      @Override
 diff --git a/src/com/android/settings/biometrics/face/FaceSettings.java b/src/com/android/settings/biometrics/face/FaceSettings.java
-index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d1a423974 100644
+index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..50036a9aaf681d07f68c724dfcf07272c980fed3 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettings.java
 +++ b/src/com/android/settings/biometrics/face/FaceSettings.java
 @@ -29,6 +29,7 @@ import static com.android.settings.biometrics.BiometricEnrollBase.EXTRA_KEY_CHAL
@@ -897,7 +897,25 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d
      }
  
      @Override
-@@ -200,7 +210,7 @@ public class FaceSettings extends DashboardFragment {
+@@ -182,14 +192,15 @@ public class FaceSettings extends DashboardFragment {
+         super.onCreate(savedInstanceState);
+ 
+         final Context context = getPrefContext();
+-        if (!isFaceHardwareDetected(context)) {
++        mFaceManager = Utils.getFaceManagerOrNull(context);
++        if (mControllers == null || mFaceManager == null || !mFaceManager.isHardwareDetected()) {
++            mFaceManager = null;
+             Log.w(TAG, "no faceManager, finish this");
+             finish();
+             return;
+         }
+ 
+         mUserManager = context.getSystemService(UserManager.class);
+-        mFaceManager = context.getSystemService(FaceManager.class);
+         mDevicePolicyManager = context.getSystemService(DevicePolicyManager.class);
+ 
+         final SettingsActivity activity = (SettingsActivity) requireActivity();
+@@ -200,7 +211,7 @@ public class FaceSettings extends DashboardFragment {
              // only allow these extras when called internally by Settings
              mToken = getIntent().getByteArrayExtra(KEY_TOKEN);
              mSensorId = getIntent().getIntExtra(BiometricEnrollBase.EXTRA_KEY_SENSOR_ID, -1);
@@ -906,7 +924,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d
              mUserId = getIntent().getIntExtra(Intent.EXTRA_USER_ID, UserHandle.myUserId());
          }
  
-@@ -302,7 +312,11 @@ public class FaceSettings extends DashboardFragment {
+@@ -302,7 +313,11 @@ public class FaceSettings extends DashboardFragment {
  
          if (savedInstanceState != null) {
              mToken = savedInstanceState.getByteArray(KEY_TOKEN);
@@ -918,16 +936,30 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d
          }
  
          if (Flags.biometricsOnboardingEducation()) {
-@@ -349,7 +363,7 @@ public class FaceSettings extends DashboardFragment {
+@@ -321,6 +336,9 @@ public class FaceSettings extends DashboardFragment {
+     @Override
+     public void onStart() {
+         super.onStart();
++        if (mFaceManager == null) {
++            return;
++        }
+         final boolean hasEnrolled = mFaceManager.hasEnrolledTemplates(mUserId);
+         updateFaceAddAndRemovePreference(hasEnrolled);
+ 
+@@ -348,8 +366,11 @@ public class FaceSettings extends DashboardFragment {
+     @Override
      public void onResume() {
          super.onResume();
++        if (mFaceManager == null) {
++            return;
++        }
  
 -        if (mToken == null && !mConfirmingPassword) {
 +        if (mToken == null && !mConfirmingPassword && !mGeneratingChallenge) {
              final ChooseLockSettingsHelper.Builder builder =
                      new ChooseLockSettingsHelper.Builder(getActivity(), this);
              final boolean launched = builder.setRequestCode(CONFIRM_REQUEST)
-@@ -386,22 +400,27 @@ public class FaceSettings extends DashboardFragment {
+@@ -386,22 +407,27 @@ public class FaceSettings extends DashboardFragment {
          super.onActivityResult(requestCode, resultCode, data);
  
          if (requestCode == CONFIRM_REQUEST || requestCode == CHOOSE_LOCK_GENERIC_REQUEST) {
@@ -968,7 +1000,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d
              }
          } else if (requestCode == ENROLL_REQUEST) {
              if (resultCode == RESULT_TIMEOUT) {
-@@ -409,8 +428,16 @@ public class FaceSettings extends DashboardFragment {
+@@ -409,8 +435,16 @@ public class FaceSettings extends DashboardFragment {
                  finish();
              }
          } else if (requestCode == BIOMETRIC_AUTH_REQUEST) {
@@ -987,7 +1019,7 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d
                  if (resultCode == ConfirmDeviceCredentialActivity.BIOMETRIC_LOCKOUT_ERROR_RESULT) {
                      IdentityCheckBiometricErrorDialog
                              .showBiometricErrorDialogAndFinishActivityOnDismiss(getActivity(),
-@@ -420,73 +447,68 @@ public class FaceSettings extends DashboardFragment {
+@@ -420,73 +454,68 @@ public class FaceSettings extends DashboardFragment {
                  }
              }
          } else if (requestCode == AUTO_ADD_FACE_REQUEST) {
@@ -1095,7 +1127,14 @@ index 12f54f11a5dd8893f4f8338dca265fca67c75fc0..454a461c624f4489af90fd513ed0511d
              startActivityForResult(intent, AUTO_ADD_FACE_REQUEST);
          }
      }
-@@ -498,10 +520,10 @@ public class FaceSettings extends DashboardFragment {
+@@ -494,14 +523,17 @@ public class FaceSettings extends DashboardFragment {
+     @Override
+     public void onStop() {
+         super.onStop();
++        if (mFaceManager == null) {
++            return;
++        }
+ 
          if (!mEnrollController.isClicked() && !getActivity().isChangingConfigurations()
                  && !mConfirmingPassword) {
              // Revoke challenge and finish
@@ -1150,6 +1189,36 @@ index 1c3653e152c98443bf95addbfb8187404d28c6cc..4d267def6a63c04826cd6f3be6df2fa3
 +                .isAttentionSupported(mContext) ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
      }
  }
+diff --git a/src/com/android/settings/biometrics/face/FaceSettingsConfirmPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsConfirmPreferenceController.java
+index d8205339c67ec3337ce4c005074e6cec30c6ac4e..11da178547401e0bc193a5c7ae4e0a08b15ca4d2 100644
+--- a/src/com/android/settings/biometrics/face/FaceSettingsConfirmPreferenceController.java
++++ b/src/com/android/settings/biometrics/face/FaceSettingsConfirmPreferenceController.java
+@@ -69,7 +69,7 @@ public class FaceSettingsConfirmPreferenceController extends FaceSettingsPrefere
+     @Override
+     public void updateState(Preference preference) {
+         super.updateState(preference);
+-        if (!FaceSettings.isFaceHardwareDetected(mContext)) {
++        if (mFaceManager == null || !mFaceManager.isHardwareDetected()) {
+             preference.setEnabled(false);
+         } else if (!mFaceManager.hasEnrolledTemplates(getUserId())) {
+             preference.setEnabled(false);
+@@ -87,11 +87,14 @@ public class FaceSettingsConfirmPreferenceController extends FaceSettingsPrefere
+ 
+     @Override
+     public int getAvailabilityStatus() {
++        if (mFaceManager == null) {
++            return UNSUPPORTED_ON_DEVICE;
++        }
+         List<FaceSensorProperties> properties = mFaceManager.getSensorProperties();
+         // If a sensor is convenience, it is possible that it becomes weak or strong with
+         // an update. For this reason, the sensor is conditionally unavailable.
+-        if (!properties.isEmpty()
+-                && properties.get(0).getSensorStrength() == SensorProperties.STRENGTH_CONVENIENCE) {
++        if (properties.isEmpty()
++                || properties.get(0).getSensorStrength() == SensorProperties.STRENGTH_CONVENIENCE) {
+             return CONDITIONALLY_UNAVAILABLE;
+         } else {
+             return AVAILABLE;
 diff --git a/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java b/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java
 index e64327c61931e0918b772440f850470576066565..01331775a65a80c434c383a33d68965b886da1df 100644
 --- a/src/com/android/settings/biometrics/face/FaceSettingsFooterPreferenceController.java
@@ -7181,10 +7250,10 @@ index 5faf64116c07b9a0649da59ed39cb7c8d7620769..ea430da7c9f45a101cd2e607dc543da9
  }
 diff --git a/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..88706b23874c33235b7617096bf6c3b99b4dfa3f
+index 0000000000000000000000000000000000000000..ba4e9dc4d1f01590a6059ad9a81b8c3fc73d8a39
 --- /dev/null
 +++ b/tests/robotests/src/com/android/settings/biometrics/face/FaceSettingsResultTest.java
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,298 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -7213,6 +7282,7 @@ index 0000000000000000000000000000000000000000..88706b23874c33235b7617096bf6c3b9
 +import static org.mockito.Mockito.spy;
 +import static org.mockito.Mockito.verify;
 +
++import android.content.Context;
 +import android.content.Intent;
 +import android.hardware.biometrics.BiometricManager;
 +import android.hardware.face.FaceManager;
@@ -7224,7 +7294,9 @@ index 0000000000000000000000000000000000000000..88706b23874c33235b7617096bf6c3b9
 +
 +import com.android.settings.biometrics.ShadowExpiredGatekeeperHandle;
 +import com.android.settings.password.ChooseLockSettingsHelper;
++import com.android.settings.testutils.FakeFeatureFactory;
 +import com.android.settings.testutils.shadow.ShadowFragment;
++import com.android.settings.testutils.shadow.ShadowUtils;
 +
 +import org.junit.Test;
 +import org.junit.runner.RunWith;
@@ -7239,6 +7311,29 @@ index 0000000000000000000000000000000000000000..88706b23874c33235b7617096bf6c3b9
 +@RunWith(RobolectricTestRunner.class)
 +@Config(shadows = ShadowFragment.class)
 +public class FaceSettingsResultTest {
++    @Test
++    @Config(shadows = ShadowUtils.class)
++    public void faceHardwareUnavailable_stopsWithoutStartingConfirmation() {
++        FakeFeatureFactory factory = FakeFeatureFactory.setupForTest();
++        doReturn(FaceSettingsFeatureProvider.getInstance()).when(factory.mFaceFeatureProvider)
++                .getFaceSettingsFeatureProvider();
++        ShadowUtils.setFaceManager(null);
++        FragmentActivity host = Robolectric.buildActivity(FragmentActivity.class).setup().get();
++        FaceSettings settings = spy(new FaceSettings());
++        doReturn(host).when(settings).getActivity();
++        doReturn(host).when(settings).getContext();
++        doNothing().when(settings).finish();
++
++        settings.onAttach((Context) host);
++        settings.onCreate(null);
++        settings.onStart();
++        settings.onResume();
++        settings.onStop();
++
++        verify(settings).finish();
++        verify(settings, never()).startActivityForResult(any(), anyInt());
++    }
++
 +    @Test
 +    public void faceRemoved_optionalToggleMissing_disablesRemainingControls() {
 +        FaceSettings settings = new FaceSettings();
