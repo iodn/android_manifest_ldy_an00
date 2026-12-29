@@ -2310,10 +2310,10 @@ index 2c6371c5d2245541f08274003c8380b39fd7f2d0..81a2183df6b47588bfdeae33b75d22d2
              Slog.i(TAG, "getIFingerprint fqName is mapped: " + fqName + "->" + fqNameMapped);
 diff --git a/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java b/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..31e0c4eea7b3b6599dd414b5da4cc7e4a2ecd0fb
+index 0000000000000000000000000000000000000000..09442c79da39519955c52b4c90ef160292ff6bc9
 --- /dev/null
 +++ b/core/java/android/hardware/fingerprint/HonorLdyAn00FingerprintAdapter.java
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,539 @@
 +/*
 + * Copyright (C) 2026 The LineageOS Project
 + * SPDX-License-Identifier: Apache-2.0
@@ -2652,7 +2652,6 @@ index 0000000000000000000000000000000000000000..31e0c4eea7b3b6599dd414b5da4cc7e4
 +        private LdyAn00FingerprintTouchMode.Token mOperation;
 +        private Runnable mTimeout;
 +        private boolean mClosed;
-+        private boolean mExpired;
 +        private final IBinder.DeathRecipient mDeath = this::sessionClosed;
 +
 +        OperationCallbacks(ISessionCallback callback) { mCallback = callback; }
@@ -2674,7 +2673,7 @@ index 0000000000000000000000000000000000000000..31e0c4eea7b3b6599dd414b5da4cc7e4
 +            LdyAn00FingerprintTouchMode.retryCleanup(enabled -> setTouchMode(touch, enabled));
 +            LdyAn00FingerprintTouchMode.Token token;
 +            synchronized (this) {
-+                if (mClosed || mExpired || LdyAn00FingerprintTouchMode.owns(mOperation)) {
++                if (mClosed || LdyAn00FingerprintTouchMode.owns(mOperation)) {
 +                    throw new RemoteException("Fingerprint session is closed or not quiescent");
 +                }
 +                token = LdyAn00FingerprintTouchMode.reserve(
@@ -2695,13 +2694,8 @@ index 0000000000000000000000000000000000000000..31e0c4eea7b3b6599dd414b5da4cc7e4
 +            if (enrollment) {
 +                synchronized (this) {
 +                    if (mOperation == token && LdyAn00FingerprintTouchMode.active(token)) {
-+                        mTimeout = () -> {
-+                            synchronized (OperationCallbacks.this) {
-+                                if (mOperation != token) return;
-+                                mExpired = true;
-+                            }
-+                            stop(token, false); // Fence until native terminal/close/death.
-+                        };
++                        // Fence this attempt until its native terminal, not the entire session.
++                        mTimeout = () -> stop(token, false);
 +                        EnrollmentTimeouts.HANDLER.postDelayed(mTimeout, 120_000);
 +                    }
 +                }
@@ -2743,7 +2737,7 @@ index 0000000000000000000000000000000000000000..31e0c4eea7b3b6599dd414b5da4cc7e4
 +        }
 +
 +        synchronized boolean mayDispatch(LdyAn00FingerprintTouchMode.Token token) {
-+            return !mClosed && !mExpired && mOperation == token
++            return !mClosed && mOperation == token
 +                    && LdyAn00FingerprintTouchMode.active(token);
 +        }
 +
@@ -6262,10 +6256,10 @@ index 0000000000000000000000000000000000000000..78f8d670f43ef023bfe49c19c7efb914
 +}
 diff --git a/core/tests/host/ldy_an00_fingerprint/AUTH-TOUCH-README.txt b/core/tests/host/ldy_an00_fingerprint/AUTH-TOUCH-README.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4684034238b66662c6308b62b2057166c7292b3
+index 0000000000000000000000000000000000000000..a9a6e857ae15642358b3bd54282c3e169500ee9e
 --- /dev/null
 +++ b/core/tests/host/ldy_an00_fingerprint/AUTH-TOUCH-README.txt
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +LDY-AN00 authentication touch-mode candidate (UNMERGED / HARDWARE UNTESTED)
 +
 +Stock proof: artifacts/honor-v13-preparation/fingerprint-auth-failure/stock-auth-touch-review/RESULT.json
@@ -6297,7 +6291,8 @@ index 0000000000000000000000000000000000000000..c4684034238b66662c6308b62b205716
 +lockout/session-close/death terminate the operation. Cancel return alone and an
 +enrollment deadline request TP cleanup, but do not prove native quiescence: another
 +acquisition remains fenced until the native terminal or session close/death.
-+Enrollment alone retains its120-second cleanup deadline and expired-session fence.
++Enrollment alone has a 120-second cleanup deadline. After a terminal callback,
++a successful TP disable and completion of outstanding native calls allow reuse.
 +
 +The OEM session callback carries no operation ID. Captured local cleanup, timeout,
 +and cancel ownership is protected; arbitrary unsolicited/duplicate OEM terminal
@@ -6353,10 +6348,10 @@ index 0000000000000000000000000000000000000000..8c2d88c482aaa2b6403dc95e86b39d31
 +}
 diff --git a/core/tests/host/ldy_an00_fingerprint/TouchModeHostTest.java b/core/tests/host/ldy_an00_fingerprint/TouchModeHostTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..caf4d794646cb56ee79842633d78134eaa96792c
+index 0000000000000000000000000000000000000000..b5f5193d84c4c19aef9f8b99f065603b8468111c
 --- /dev/null
 +++ b/core/tests/host/ldy_an00_fingerprint/TouchModeHostTest.java
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,229 @@
 +package android.hardware.fingerprint;
 +
 +import java.util.ArrayList;
@@ -6445,6 +6440,10 @@ index 0000000000000000000000000000000000000000..caf4d794646cb56ee79842633d78134e
 +        LdyAn00FingerprintTouchMode.stop(timed, true);
 +        LdyAn00FingerprintTouchMode.finishCall(timed);
 +        check(!LdyAn00FingerprintTouchMode.owns(timed));
++        LdyAn00FingerprintTouchMode.Token next = start(calls);
++        LdyAn00FingerprintTouchMode.stop(timed, false); // A dequeued watchdog may run late.
++        check(LdyAn00FingerprintTouchMode.active(next));
++        LdyAn00FingerprintTouchMode.stop(next, true);
 +
 +        // A new session can retry a failed disable through the current verified TP service.
 +        // An in-flight native call or a missing terminal callback must still block takeover.
